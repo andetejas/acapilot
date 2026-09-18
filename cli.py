@@ -1,0 +1,90 @@
+"""Command line entry point: flags, config file, debug log, then the UI."""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__, branding, debug
+from . import config as config_mod
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}")
+    p.add_argument("-e", "--env", help="start filtered to environments containing this text")
+    p.add_argument("-s", "--subscription", action="append", default=[],
+                   help="subscription id or name to include (repeatable, default: all)")
+    p.add_argument("--refresh", type=int, help="auto-refresh seconds (default 30, minimum 10)")
+    p.add_argument("--parallel", type=int, help="parallel API calls (default 8)")
+    p.add_argument("--shell", help="command used by the shell action (default sh)")
+    p.add_argument("--exec", dest="exec_mode", choices=("auto", "window", "inline"),
+                   help="where a shell opens: auto (new tab, else here), window, inline")
+    p.add_argument("--logs", choices=("auto", "rest", "az"),
+                   help="log source: auto (REST then az CLI), rest, or az")
+    p.add_argument("--read-only", action="store_true",
+                   help="block restarts, shells and secret values everywhere")
+    p.add_argument("--config", help=f"config file (default {config_mod.default_path()})")
+    p.add_argument("--write-config", action="store_true",
+                   help="write a starter config file and exit")
+    p.add_argument("--debug", nargs="?", const="", metavar="PATH",
+                   help=f"write a debug log (default {debug.default_path()})")
+    p.add_argument("--mock", action="store_true", help="use fake data, no Azure needed")
+    p.add_argument("--version", action="version", version=f"{branding.APP_NAME} {__version__}")
+    return p
+
+
+def resolve(args) -> config_mod.Config:
+    """Config file first, command line flags on top."""
+    cfg = config_mod.load(args.config)
+    if args.env is not None:
+        cfg.env = args.env
+    if args.subscription:
+        cfg.subscriptions = args.subscription
+    if args.refresh is not None:
+        cfg.refresh = args.refresh
+    if args.parallel is not None:
+        cfg.parallel = args.parallel
+    if args.shell is not None:
+        cfg.shell = args.shell
+    if args.exec_mode is not None:
+        cfg.exec_mode = args.exec_mode
+    if args.logs is not None:
+        cfg.logs = args.logs
+    if args.read_only:
+        cfg.read_only = ["*"]
+        cfg.show_secrets = False
+    cfg.refresh = max(cfg.refresh, 10)
+    cfg.parallel = max(1, min(cfg.parallel, 32))
+    return cfg
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    if args.write_config:
+        print(f"Config written to {config_mod.write_sample(args.config)}")
+        return
+    if args.debug is not None:
+        print(f"Debug log: {debug.enable(args.debug or None)}")
+    cfg = resolve(args)
+    branding.apply_theme(cfg.theme)
+
+    if args.mock:
+        from .mock import MockAzure
+        az = MockAzure()
+    else:
+        try:
+            from .azure import AzureClient
+            az = AzureClient()
+            az.log_mode = cfg.logs
+        except ImportError as exc:  # pragma: no cover
+            sys.exit(f"Missing dependency ({exc.name}). Run:  pip install 'acapilot'")
+
+    from .ui.app import Acapilot
+    app = Acapilot(az, cfg.env, cfg.subscriptions, cfg.refresh, cfg.parallel, cfg.shell,
+                args.mock, cfg.exec_mode, config=cfg)
+    app.run()
+    if cfg.note:
+        print(cfg.note)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

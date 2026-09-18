@@ -1,0 +1,139 @@
+"""End-to-end smoke tests driving the real UI against mock Azure data."""
+import asyncio
+
+from textual.widgets import DataTable, Log, TabbedContent
+
+from acapilot.config import Config
+from acapilot.constants import PENDING
+from acapilot.mock import MockAzure
+from acapilot.ui.app import Acapilot
+from acapilot.ui.describe import DescribeScreen
+from acapilot.ui.detail import AppScreen
+from acapilot.ui.logs import LogScreen
+
+
+def run(coro):
+    return asyncio.run(coro())
+
+
+def make_app(**kw):
+    cfg = Config(**kw) if kw else Config()
+    return Acapilot(MockAzure(), "dev", [], 30, 8, "sh", True, "auto", config=cfg)
+
+
+def test_app_list_loads_and_filters():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            screen = app.screen
+            table = screen.query_one("#apps", DataTable)
+            assert table.row_count > 0
+            assert all(a.status != PENDING for a in screen.all_apps if a.env == screen.env_choice)
+            # environment jumps
+            await pilot.press("0")
+            await pilot.pause(0.5)
+            assert screen.env_choice == ""
+            await pilot.press("1")
+            await pilot.pause(0.5)
+            assert screen.env_choice == screen.envs[0]
+            # problems filter never shows healthy apps
+            await pilot.press("p")
+            await pilot.pause(0.5)
+            assert all(a.status not in ("UP", "IDLE", PENDING) for a in screen._visible())
+            await pilot.press("p")
+            await pilot.pause(0.3)
+    run(scenario)
+
+
+def test_detail_screen_shows_replicas_and_all_revisions():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            table = app.screen.query_one("#replicas", DataTable)
+            assert table.row_count >= 1  # a loading row appears immediately, never blank
+            await pilot.pause(2.0)
+            assert isinstance(app.screen, AppScreen)
+            assert table.row_count >= 1
+            await pilot.press("a")
+            await pilot.pause(2.0)
+            assert app.screen.show_all
+    run(scenario)
+
+
+def test_describe_tabs_and_secret_masking():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            await pilot.press("d")
+            await pilot.pause(1.5)
+            screen = app.screen
+            assert isinstance(screen, DescribeScreen)
+            await pilot.press("4")
+            await pilot.pause(0.4)
+            envs = screen.query_one("#envs", DataTable)
+            values = [str(envs.get_row_at(i)[2]) for i in range(envs.row_count)]
+            assert any("•" in v for v in values), "secret env vars must start masked"
+            await pilot.press("s")
+            await pilot.pause(0.3)
+            await pilot.press("y")  # confirm dialog
+            await pilot.pause(1.0)
+            values = [str(envs.get_row_at(i)[2]) for i in range(envs.row_count)]
+            assert not any("•" in v for v in values), "values should be visible after confirming"
+            await pilot.press("7")
+            await pilot.pause(0.4)
+            assert screen.query_one("#tabs", TabbedContent).active == "json"
+    run(scenario)
+
+
+def test_logs_are_coloured_and_copyable():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            await pilot.press("l")
+            await pilot.pause(2.5)
+            screen = app.screen
+            assert isinstance(screen, LogScreen)
+            assert screen.query_one("#log", Log).line_count > 0
+            assert screen.n_err > 0, "the mock stream contains errors"
+            await pilot.press("y")
+            await pilot.pause(0.3)
+            assert app._clipboard
+            await pilot.press("e")
+            await pilot.pause(0.3)
+            assert screen.errors_only
+    run(scenario)
+
+
+def test_read_only_environment_blocks_writes():
+    async def scenario():
+        app = make_app(read_only=["*"])
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.5)
+            assert app.is_read_only("rfc-compass-cae-dev")
+            assert not app.guard("rfc-compass-cae-dev", "restarting")
+            await pilot.press("enter")
+            await pilot.pause(2.0)
+            await pilot.press("R")  # restart must not open a confirmation dialog
+            await pilot.pause(0.5)
+            assert isinstance(app.screen, AppScreen)
+    run(scenario)
+
+
+def test_help_screen_opens_and_closes():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.5)
+            await pilot.press("question_mark")
+            await pilot.pause(0.4)
+            assert type(app.screen).__name__ == "HelpScreen"
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            assert type(app.screen).__name__ == "AppsScreen"
+    run(scenario)

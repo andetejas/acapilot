@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "acapilot"
+dynamic = ["version"]
+description = "A k9s-style terminal UI for Azure Container Apps"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["azure", "container-apps", "tui", "k9s", "devops"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Systems Administration",
+]
+dependencies = [
+  "textual>=1.0",
+  "requests>=2.31",
+  "azure-identity>=1.15",
+  "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov", "ruff>=0.5"]
+
+[project.scripts]
+acapilot = "acapilot.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/your-org/acapilot"
+Issues = "https://github.com/your-org/acapilot/issues"
+
+[tool.hatch.version]
+path = "src/acapilot/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/acapilot"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E741", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,67 @@
+"""The status engine: what each combination of Azure state means."""
+import pytest
+
+from acapilot.constants import PENDING
+from acapilot.models import AppInfo
+
+
+def app(**kw) -> AppInfo:
+    base = dict(id="/id", name="app", env="dev", rg="rg", sub="sub", location="gwc",
+                prov="Succeeded", running="Running", latest="r2", ready="r2", fqdn="", event_stream="")
+    base.update(kw)
+    return AppInfo(**base)
+
+
+def rev(active=True, replicas=1, health="Healthy", running="Running", name="r2"):
+    return {"name": name, "properties": {"active": active, "replicas": replicas,
+                                         "healthState": health, "runningState": running}}
+
+
+def test_starts_pending():
+    assert app().status == PENDING
+
+
+@pytest.mark.parametrize("revs, kw, expected", [
+    ([rev()], {}, "UP"),
+    ([rev(replicas=0)], {}, "IDLE"),
+    ([rev(replicas=2), rev(replicas=1, name="r1")], {}, "UP"),
+    ([rev()], {"latest": "r3", "ready": "r2"}, "REV-FAIL"),
+    ([rev(health="Unhealthy")], {}, "UNHEALTHY"),
+    ([rev(running="Failed")], {}, "FAILED"),
+    ([rev(running="Degraded")], {}, "FAILED"),
+    ([rev()], {"prov": "Failed"}, "FAILED"),
+    ([], {}, "STOPPED"),
+    ([rev()], {"running": "Stopped"}, "STOPPED"),
+    ([rev(running="Activating")], {}, "DEPLOYING"),
+    ([rev()], {"prov": "InProgress"}, "DEPLOYING"),
+    ([rev(active=False)], {}, "STOPPED"),
+])
+def test_status_matrix(revs, kw, expected):
+    a = app(**kw)
+    a.apply_revisions(revs)
+    assert a.status == expected
+
+
+def test_replica_count_sums_active_revisions_only():
+    a = app()
+    a.apply_revisions([rev(replicas=2), rev(replicas=5, active=False, name="old")])
+    assert a.replicas == 2
+
+
+def test_failed_wins_over_rev_fail():
+    a = app(latest="r3", ready="r2", prov="Failed")
+    a.apply_revisions([rev()])
+    assert a.status == "FAILED"
+
+
+def test_primary_revision_prefers_most_replicas():
+    a = app()
+    a.apply_revisions([rev(replicas=1, name="r1"), rev(replicas=4, name="r2")])
+    assert a.primary_revision() == "r2"
+
+
+def test_from_graph_reads_image_and_env():
+    a = AppInfo.from_graph({"id": "/id", "name": "svc", "env": "dev", "resourceGroup": "rg",
+                            "subscriptionId": "sub", "image": "acr.io/team/svc:1.2.3",
+                            "containerCount": 2})
+    assert (a.image, a.container_count, a.env) == ("acr.io/team/svc:1.2.3", 2, "dev")

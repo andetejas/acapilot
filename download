@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+acapilot-logs/
+.venv-build/
+packaging/chocolatey/out/
+packaging/chocolatey/tools/*.exe

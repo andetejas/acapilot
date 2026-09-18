@@ -1,0 +1,255 @@
+"""Azure access: ARM, Resource Graph, log streaming, az CLI fallback."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
+import requests
+
+from .constants import API, APPS_QUERY, ARM  # noqa: F401
+from .debug import log_call
+from .models import AppInfo
+from .util import _p
+
+
+class AzureError(Exception):
+    pass
+
+
+def _error_text(resp) -> str:
+    try:
+        err = resp.json().get("error", {})
+        return f"{resp.status_code} {err.get('code', '')}: {err.get('message', '')}".strip()
+    except ValueError:
+        return f"{resp.status_code}: {resp.text[:200]}"
+
+
+class AzureClient:
+    """Talks to ARM / Resource Graph / ACA log stream using your `az login` session."""
+
+    def __init__(self) -> None:
+        from azure.identity import AzureCliCredential
+        self._cred = AzureCliCredential(process_timeout=60)
+        self._token = None
+        self._lock = threading.Lock()
+        self._http = requests.Session()
+        self.calls = 0        # for the header, so you can see how hard we hit ARM
+        self.throttled = 0
+
+    def _auth(self) -> dict:
+        with self._lock:
+            if self._token is None or self._token.expires_on - 300 < time.time():
+                try:
+                    self._token = self._cred.get_token(f"{ARM}/.default")
+                except Exception as exc:
+                    raise AzureError(f"No Azure CLI token, run 'az login' ({exc})") from exc
+            return {"Authorization": f"Bearer {self._token.token}"}
+
+    RETRY_CODES = (429, 500, 502, 503, 504)
+
+    def _call(self, method: str, url: str, retries: int = 2, **kw):
+        """One ARM call, retrying throttling (429) and transient 5xx with backoff."""
+        kw.setdefault("timeout", (8, 20))    # fail fast instead of hanging the screen
+        last: Exception | None = None
+        for attempt in range(retries + 1):
+            self.calls += 1
+            started = time.time()
+            try:
+                resp = self._http.request(method, url, headers=self._auth(), **kw)
+            except requests.RequestException as exc:
+                log_call(method, url, "network-error", time.time() - started)
+                last = AzureError(f"Network error: {exc}")
+            else:
+                log_call(method, url, resp.status_code, time.time() - started,
+                         resp.headers.get("x-ms-request-id", ""))
+                if resp.status_code in self.RETRY_CODES and attempt < retries:
+                    if resp.status_code == 429:
+                        self.throttled += 1
+                    wait = resp.headers.get("Retry-After")
+                    time.sleep(min(float(wait) if wait and wait.isdigit() else 2 ** attempt, 20))
+                    continue
+                if resp.status_code >= 400:
+                    raise AzureError(_error_text(resp))
+                return resp
+            time.sleep(min(2 ** attempt, 8))
+        raise last or AzureError("request failed")
+
+    def _list(self, path: str, api: str = API) -> list:
+        url, out = f"{ARM}{path}?api-version={api}", []
+        while url:
+            data = self._call("GET", url).json()
+            out.extend(data.get("value", []))
+            url = data.get("nextLink")
+        return out
+
+    def identity(self) -> str:
+        """Signed-in user, read from the token claims (no extra call)."""
+        try:
+            claims = self._auth()["Authorization"].split()[1].split(".")[1]
+            data = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+            return data.get("upn") or data.get("unique_name") or data.get("appid") or "-"
+        except Exception:
+            return "-"
+
+    def subscriptions(self) -> list[dict]:
+        return [s for s in self._list("/subscriptions", "2022-12-01") if s.get("state") == "Enabled"]
+
+    def graph(self, query: str, subscription_ids: list[str]) -> list[dict]:
+        rows, skip = [], None
+        while True:
+            options = {"resultFormat": "objectArray", "$top": 1000}
+            if skip:
+                options["$skipToken"] = skip
+            data = self._call(
+                "POST", f"{ARM}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+                json={"subscriptions": subscription_ids, "query": query, "options": options}).json()
+            rows.extend(data.get("data", []))
+            skip = data.get("$skipToken")
+            if not skip:
+                return rows
+
+    def revisions(self, app_id: str) -> list:
+        return self._list(f"{app_id}/revisions")
+
+    def replicas(self, app_id: str, revision: str) -> list:
+        return self._list(f"{app_id}/revisions/{revision}/replicas")
+
+    def restart_revision(self, app_id: str, revision: str) -> None:
+        self._call("POST", f"{ARM}{app_id}/revisions/{revision}/restart?api-version={API}")
+
+    def app(self, app_id: str) -> dict:
+        return self._call("GET", f"{ARM}{app_id}?api-version={API}").json()
+
+    def list_secrets(self, app_id: str) -> dict[str, str]:
+        data = self._call("POST", f"{ARM}{app_id}/listSecrets?api-version={API}").json()
+        return {x.get("name"): x.get("value") or "" for x in data.get("value", [])}
+
+    # ---- log streaming -------------------------------------------------------------
+    # Tried in order until one works:
+    #   1. the logStreamEndpoint Azure publishes on the replica's container
+    #   2. the URL built from the live app's eventStreamEndpoint (what az CLI does)
+    #   3. `az containerapp logs show --follow` as a background process
+    log_mode = "auto"  # auto | rest | az
+
+    def log_stream(self, app: AppInfo, revision: str, replica: str, container: str,
+                   tail: int = 200, on_status=None):
+        """Returns (line iterator, close function, source description)."""
+        status = on_status or (lambda msg: None)
+        errors: list[str] = []
+        if self.log_mode in ("auto", "rest"):
+            try:
+                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                for label, url, fmt in self._log_urls(app, revision, replica, container):
+                    try:
+                        lines, close = self._open_rest_stream(url, token, container, tail, fmt)
+                        return lines, close, label
+                    except AzureError as exc:
+                        errors.append(f"{label}: {exc}")
+                        status(f"{label} failed: {exc}")
+            except AzureError as exc:
+                errors.append(f"auth token: {exc}")
+                status(f"could not get log stream token: {exc}")
+        if self.log_mode in ("auto", "az"):
+            status("trying az containerapp logs show…")
+            try:
+                lines, close = self._az_stream(app, revision, replica, container, tail)
+                return lines, close, "az CLI"
+            except AzureError as exc:
+                errors.append(f"az CLI: {exc}")
+        raise AzureError(" | ".join(errors) or "no log source available")
+
+    def _log_urls(self, app: AppInfo, revision: str, replica: str, container: str):
+        rep_path = f"{app.id}/revisions/{revision}/replicas/{replica}"
+        try:
+            rep = self._call("GET", f"{ARM}{rep_path}?api-version={API}").json()
+            for c in _p(rep, "containers") or []:
+                if c.get("name") == container and c.get("logStreamEndpoint"):
+                    yield "replica endpoint", c["logStreamEndpoint"], "json"
+                    break
+        except AzureError:
+            pass
+        try:
+            live = _p(self._call("GET", f"{ARM}{app.id}?api-version={API}").json(), "eventStreamEndpoint", "")
+        except AzureError:
+            live = ""
+        base = live or app.event_stream
+        if base and "/subscriptions/" in base:
+            base = base[: base.index("/subscriptions/")]
+            yield "app event stream", (f"{base}/subscriptions/{app.sub}/resourceGroups/{app.rg}"
+                                       f"/containerApps/{app.name}/revisions/{revision}"
+                                       f"/replicas/{replica}/logstream"), "json"
+
+    @staticmethod
+    def _open_rest_stream(url: str, token: str, container: str, tail: int, fmt: str):
+        parts = urlsplit(url)
+        params = dict(parse_qsl(parts.query))
+        params.setdefault("follow", "true")
+        params.setdefault("tailLines", str(tail))
+        params.setdefault("output", fmt)
+        params.setdefault("container", container)
+        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        where = f"{parts.netloc}{parts.path}"
+        try:
+            resp = requests.get(clean, headers={"Authorization": f"Bearer {token}"}, params=params,
+                                stream=True, timeout=(15, None))
+        except requests.RequestException as exc:
+            raise AzureError(f"network error at {parts.netloc}: {exc}") from exc
+        if resp.status_code >= 400:
+            text = _error_text(resp)
+            resp.close()
+            raise AzureError(f"{text} [{where}]")
+
+        def lines():
+            try:
+                for raw in resp.iter_lines():
+                    if raw:
+                        yield raw.decode("utf-8", "replace")
+            except Exception:  # connection closed by us or by the server
+                return
+        return lines(), resp.close
+
+    @staticmethod
+    def _az_stream(app: AppInfo, revision: str, replica: str, container: str, tail: int):
+        az = shutil.which("az")
+        if not az:
+            raise AzureError("az CLI not found on PATH")
+        cmd = [az, "containerapp", "logs", "show", "-n", app.name, "-g", app.rg,
+               "--subscription", app.sub, "--revision", revision, "--replica", replica,
+               "--container", container, "--follow", "--tail", str(min(tail, 300)), "--format", "json"]
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        else:
+            kwargs["start_new_session"] = True
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONUNBUFFERED="1"),
+                                    **kwargs)
+        except OSError as exc:
+            raise AzureError(f"could not start az: {exc}") from exc
+
+        def lines():
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if line:
+                    yield line
+            code = proc.wait()
+            if code:
+                yield f"ERROR az exited with code {code}"
+
+        def close():
+            if proc.poll() is None:
+                if os.name == "nt":  # kill az.cmd and the python.exe it started
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+                else:
+                    try:
+                        os.killpg(proc.pid, 9)
+                    except OSError:
+                        proc.kill()
+        return lines(), close

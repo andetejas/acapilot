@@ -1,0 +1,79 @@
+"""Azure client behaviour: retries, errors, identity, status parsing."""
+import base64
+import json
+
+import pytest
+import requests
+
+from acapilot.azure import AzureClient, AzureError, _error_text
+
+
+class FakeResponse:
+    def __init__(self, status, payload=None, headers=None):
+        self.status_code, self._payload = status, payload or {}
+        self.headers = headers or {}
+        self.text = json.dumps(self._payload)
+
+    def json(self):
+        return self._payload
+
+
+def client(responses):
+    az = AzureClient.__new__(AzureClient)
+    az.calls = az.throttled = 0
+    az._auth = lambda: {"Authorization": "Bearer token"}
+    az._http = type("S", (), {"request": lambda self, *a, **kw: responses.pop(0)})()
+    return az
+
+
+def test_retries_throttling_then_succeeds(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = client([FakeResponse(429, headers={"Retry-After": "1"}), FakeResponse(200, {"ok": True})])
+    assert az._call("GET", "https://arm/x").json() == {"ok": True}
+    assert az.calls == 2 and az.throttled == 1
+
+
+def test_gives_up_after_retries(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = client([FakeResponse(503) for _ in range(4)])
+    with pytest.raises(AzureError):
+        az._call("GET", "https://arm/x")
+
+
+def test_client_errors_are_not_retried(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = client([FakeResponse(403, {"error": {"code": "Forbidden", "message": "no access"}})])
+    with pytest.raises(AzureError) as exc:
+        az._call("GET", "https://arm/x")
+    assert "Forbidden" in str(exc.value) and az.calls == 1
+
+
+def test_network_errors_become_azure_errors(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = AzureClient.__new__(AzureClient)
+    az.calls = az.throttled = 0
+    az._auth = lambda: {}
+    def boom(*a, **kw):
+        raise requests.RequestException("connection reset")
+    az._http = type("S", (), {"request": lambda self, *a, **kw: boom()})()
+    with pytest.raises(AzureError) as exc:
+        az._call("GET", "https://arm/x")
+    assert "Network error" in str(exc.value)
+
+
+def test_error_text_uses_azure_message():
+    resp = FakeResponse(404, {"error": {"code": "NotFound", "message": "no such app"}})
+    assert "NotFound" in _error_text(resp) and "no such app" in _error_text(resp)
+
+
+def test_identity_reads_the_token_claims():
+    claims = base64.urlsafe_b64encode(json.dumps({"upn": "me@example.com"}).encode()).decode().rstrip("=")
+    az = AzureClient.__new__(AzureClient)
+    az._auth = lambda: {"Authorization": f"Bearer header.{claims}.signature"}
+    assert az.identity() == "me@example.com"
+
+
+def test_identity_never_raises():
+    az = AzureClient.__new__(AzureClient)
+    az._auth = lambda: {"Authorization": "Bearer nonsense"}
+    assert az.identity() == "-"

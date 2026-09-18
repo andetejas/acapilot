@@ -1,0 +1,251 @@
+"""One app: its revisions, replicas and containers."""
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+from rich.text import Text
+from textual import on, work
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Container
+from textual.widgets import DataTable, Static
+
+from ..branding import C_ALERT, C_KEY, C_LABEL, C_SCOPE
+from ..constants import STYLE
+from ..models import AppInfo
+from ..util import _p, age, clip, short_image
+from .chrome import Crumbs, K9sScreen
+from .describe import DescribeScreen
+from .logs import LogScreen
+from .modals import ConfirmScreen
+
+
+class AppScreen(K9sScreen):
+    AUTO_FOCUS = "#replicas"
+    HINTS = (("enter", "Logs"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
+             ("R", "Restart rev"), ("a", "All revisions"), ("r", "Refresh"), ("esc", "Back"))
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Back"),
+        Binding("l", "logs", "Logs"),
+        Binding("d", "describe", "Describe"),
+        Binding("x", "shell", "Shell (new tab)"),
+        Binding("X", "shell_here", "Shell here", show=False),
+        Binding("R", "restart", "Restart rev"),
+        Binding("a", "toggle_all", "All revisions"),
+        Binding("o", "portal", "Portal"),
+        Binding("u", "url", "URL"),
+        Binding("r", "reload", "Refresh"),
+    ]
+
+    def __init__(self, target: AppInfo) -> None:
+        super().__init__()
+        self.target = target
+        self.show_all = False
+        self.meta: dict[str, tuple[str, str | None, str | None]] = {}
+
+    def compose(self) -> ComposeResult:
+        yield from self.chrome()
+        yield Static(id="info")
+        with Container(id="frame"):
+            yield DataTable(id="replicas", cursor_type="row")
+        yield Crumbs(id="crumbs-bar")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#replicas", DataTable)
+        for label, width in (("REVISION", 26), ("ACTIVE", 6), ("TRAFFIC", 7), ("HEALTH", 9),
+                             ("REPLICA", 28), ("CONTAINER", 16), ("IMAGE", 20), ("STATE", 9),
+                             ("READY", 5), ("RESTARTS", 8), ("AGE", 5)):
+            table.add_column(label, width=width)
+        self._render_info()
+        self.refresh_chrome()
+        self.set_crumbs(["apps", self.target.env, self.target.name])
+        self.set_frame("replicas", self.target.name)
+        self._note("loading revisions and replicas…")
+        self.load()
+
+    @property
+    def CRUMBS(self):
+        return ["apps", self.target.env, self.target.name]
+
+    def info_rows(self):
+        a = self.target
+        rows = [("Context", self.app.context_for(a), ""),
+                ("Environment", a.env, f"bold {C_SCOPE}"),
+                ("App", a.name, ""),
+                ("Status", a.status, STYLE.get(a.status, "")),
+                ("Image", short_image(a.image), ""),
+                ("Resource group", a.rg, "dim"),
+                ("Latest / ready", f"{clip(a.latest or '-', 14)} / {clip(a.ready or '-', 14)}",
+                 f"bold {C_ALERT}" if a.latest and a.ready and a.latest != a.ready else "dim")]
+        if a.fqdn:
+            rows.append(("URL", f"https://{a.fqdn}", C_KEY))
+        return rows
+
+    def _render_info(self) -> None:
+        a = self.target
+        t = Text()
+        if a.error:
+            t.append(f"{a.error}\n", style=C_ALERT)
+        if a.latest and a.ready and a.latest != a.ready:
+            t.append("newest revision never became ready — press a to see it, then l for its logs\n",
+                     style=f"bold {C_LABEL}")
+        t.append("d: service / containers / env vars / secrets", style="dim")
+        self.query_one("#info", Static).update(t)
+
+    def _note(self, message: str, style: str = "dim") -> None:
+        """One row that says what is going on, so the table is never silently empty."""
+        table = self.query_one("#replicas", DataTable)
+        table.clear()
+        table.add_row(Text("…", style=style), "", "", "", Text(message, style=style),
+                      "", "", "", "", "", "")
+        self.query_one("#frame").border_subtitle = message
+
+    @work(thread=True, exclusive=True, group="replicas", exit_on_error=False)
+    def load(self) -> None:
+        az, a, call = self.app.az, self.target, self.app.call_from_thread
+        try:
+            a.apply_revisions(az.revisions(a.id))
+        except Exception as exc:
+            a.status, a.error = "UNKNOWN", str(exc)
+            call(self._render_info)
+            call(self._note, f"could not read revisions: {exc}", C_ALERT)
+            call(self.app.notify, f"{a.name}: {exc}", severity="error", timeout=15)
+            return
+        call(self._note, f"{len(a.active)} active revision(s), reading replicas…")
+        revs = sorted(a.revisions if self.show_all else a.active,
+                      key=lambda r: _p(r, "createdTime") or "", reverse=True)
+
+        def replicas_for(rev):
+            if not _p(rev, "active"):
+                return rev, [], ""
+            try:
+                return rev, az.replicas(a.id, rev["name"]), ""
+            except Exception as exc:
+                return rev, [], str(exc)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(replicas_for, revs))
+        call(self._fill, results)
+        call(self.app.notify, f"{a.name}: {len(revs)} revision(s)"
+             + (" including inactive" if self.show_all else ""), timeout=4)
+
+    def _fill(self, results) -> None:
+        self._render_info()
+        self.refresh_chrome()
+        table = self.query_one("#replicas", DataTable)
+        table.clear()
+        self.meta.clear()
+        for rev, replicas, err in results:
+            name = rev["name"]
+            template = _p(rev, "template") or {}
+            images = {c.get("name"): c.get("image", "") for c in
+                      template.get("containers", []) + template.get("initContainers", [])}
+            active = "yes" if _p(rev, "active") else "no"
+            traffic = f"{_p(rev, 'trafficWeight') or 0}%"
+            health = _p(rev, "healthState") or "-"
+            health_t = Text(health, style="red" if health == "Unhealthy" else "green" if health == "Healthy" else "")
+            if not replicas:
+                note = Text(err[:60], style="red") if err else Text(
+                    "no replicas (scaled to zero)" if active == "yes" else "inactive", style="dim")
+                key = f"{name}|-|-"
+                first_image = next(iter(images.values()), "")
+                table.add_row(name, active, traffic, health_t, "-", note, short_image(first_image),
+                              str(_p(rev, "runningState") or "-"), "-", "-", age(_p(rev, "createdTime")), key=key)
+                self.meta[key] = (name, None, None)
+                continue
+            for rep in replicas:
+                containers = _p(rep, "containers") or [{"name": "-"}]
+                for c in containers:
+                    key = f"{name}|{rep['name']}|{c.get('name')}"
+                    state = c.get("runningState") or _p(rep, "runningState") or "-"
+                    restarts = int(c.get("restartCount") or 0)
+                    table.add_row(
+                        name, active, traffic, health_t, rep["name"], c.get("name", "-"),
+                        short_image(images.get(c.get("name")) or self.target.image),
+                        Text(state, style="green" if state == "Running" else "yellow"),
+                        Text("✓", style="green") if c.get("ready") else Text("✗", style="red"),
+                        Text(str(restarts), style="red" if restarts else ""),
+                        age(_p(rep, "createdTime")), key=key)
+                    self.meta[key] = (name, rep["name"], c.get("name"))
+        if not table.row_count:
+            hint = ("no revisions returned — the app may have been deleted, or you lack permission"
+                    if not self.show_all else "no revisions at all for this app")
+            table.add_row(Text("!", style=C_ALERT), "", "", "", Text(hint, style=C_ALERT),
+                          "", "", "", "", "", "")
+        self.set_frame("replicas", f"{self.target.name}{' · all revisions' if self.show_all else ''}",
+                       table.row_count)
+        self.query_one("#frame").border_subtitle = (
+            f"{'all' if self.show_all else 'active'} revisions · updated {datetime.now():%H:%M:%S}")
+
+    def _selected_meta(self, need_replica: bool = True):
+        table = self.query_one("#replicas", DataTable)
+        if not table.row_count:
+            return None
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        meta = self.meta.get(key or "")
+        if not meta or (need_replica and not meta[1]):
+            self.app.notify("Select a row with a running replica", severity="warning")
+            return None
+        return meta
+
+    @on(DataTable.RowSelected, "#replicas")
+    def _enter(self) -> None:
+        self.action_logs()
+
+    def action_logs(self) -> None:
+        if meta := self._selected_meta():
+            self.app.push_screen(LogScreen(self.target, *meta))
+
+    def action_shell(self) -> None:
+        if meta := self._selected_meta():
+            self.app.exec_into(self.target, *meta)
+
+    def action_shell_here(self) -> None:
+        if meta := self._selected_meta():
+            self.app.exec_into(self.target, *meta, inline=True)
+
+    def action_describe(self) -> None:
+        meta = self._selected_meta(need_replica=False) if self.query_one("#replicas", DataTable).row_count else None
+        rev = next((r for r in self.target.revisions if meta and r["name"] == meta[0]), None)
+        self.app.push_screen(DescribeScreen(self.target, rev))
+
+    def action_restart(self) -> None:
+        if not self.app.guard(self.target.env, "restarting a revision"):
+            return
+        meta = self._selected_meta(need_replica=False)
+        if not meta:
+            return
+        rev = meta[0]
+
+        def confirmed(ok: bool | None) -> None:
+            if ok:
+                self._restart(rev)
+        self.app.push_screen(
+            ConfirmScreen(f"Restart revision {rev}\nin {self.target.env}?\n\nAll its replicas will be recreated."),
+            confirmed)
+
+    @work(thread=True, exit_on_error=False)
+    def _restart(self, rev: str) -> None:
+        try:
+            self.app.az.restart_revision(self.target.id, rev)
+            self.app.call_from_thread(self.app.notify, f"Restart requested for {rev}")
+        except Exception as exc:
+            self.app.call_from_thread(self.app.notify, f"Restart failed: {exc}", severity="error", timeout=15)
+        time.sleep(3)
+        self.app.call_from_thread(self.load)
+
+    def action_toggle_all(self) -> None:
+        self.show_all = not self.show_all
+        self._note("loading all revisions…" if self.show_all else "loading active revisions…")
+        self.load()
+
+    def action_reload(self) -> None:
+        self.load()
+
+    def action_portal(self) -> None:
+        self.app.open_portal(self.target)
+
+    def action_url(self) -> None:
+        self.app.open_url(self.target)

@@ -1,0 +1,211 @@
+"""The Textual application: theme, screens, shells, clipboard."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+import webbrowser
+
+from textual import work
+from textual.app import App
+from textual.theme import Theme
+
+from ..branding import C_ALERT, C_BORDER, C_LABEL, C_OK, C_SCOPE, C_VALUE
+from ..models import AppInfo
+from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
+from ..util import _p
+from .apps import AppsScreen
+from .chrome import K9sScreen
+from .logs import LogScreen
+
+try:
+    from textual.app import SuspendNotSupported
+except ImportError:  # pragma: no cover
+    class SuspendNotSupported(Exception):
+        pass
+
+class Acapilot(App):
+    TITLE = "acapilot"
+    CSS = f"""
+    Screen {{ background: #000000; }}
+    #chrome {{ height: 8; padding: 0 1; }}
+    #hdr-info {{ width: 50; }}
+    #hdr-keys {{ width: 1fr; padding-left: 2; }}
+    #hdr-logo {{ width: 34; content-align: right top; }}
+    #frame {{
+        height: 1fr; border: round {C_BORDER};
+        border-title-align: center; border-subtitle-align: right;
+    }}
+    #filter {{ margin: 0 1; display: none; border: tall {C_LABEL}; }}
+    #statusbar {{ height: 1; padding: 0 1; }}
+    #crumbs-bar {{ height: 1; padding: 0 1; }}
+    #crumbs {{ height: auto; padding: 0 1; }}
+    #info {{ height: auto; padding: 0 1; }}
+    DataTable {{ height: 1fr; background: #000000; }}
+    DataTable > .datatable--header {{ background: #000000; color: {C_VALUE}; text-style: bold; }}
+    DataTable > .datatable--cursor {{ background: {C_OK}; color: #000000; text-style: bold; }}
+    DataTable > .datatable--hover {{ background: #16181d; }}
+    Log, RichLog {{ height: 1fr; background: #000000; }}
+    TabbedContent {{ height: 1fr; }}
+    TabbedContent ContentSwitcher {{ height: 1fr; }}
+    TabPane {{ height: 1fr; padding: 0 1; }}
+    Tabs {{ background: #000000; }}
+    #traffic, #rules {{ height: auto; max-height: 14; margin-top: 1; }}
+    #ctrs {{ height: auto; max-height: 10; }}
+    #ctr_scroll {{ height: 1fr; margin-top: 1; }}
+    #raw {{ height: 1fr; }}
+    ConfirmScreen, HelpScreen {{ align: center middle; }}
+    #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
+    #help {{ width: 88; height: 80%; padding: 1 2; border: round {C_BORDER}; background: $surface; }}
+    """
+
+    def __init__(self, az, env: str, subscriptions: list[str], refresh: int, parallel: int,
+                 shell: str, mock: bool, exec_mode: str = "auto", config=None) -> None:
+        super().__init__()
+        from ..config import Config
+        self.config = config or Config()
+        self.az, self.initial_env, self.subscription_filter = az, env, subscriptions
+        self.refresh_secs, self.parallel, self.shell, self.mock = refresh, parallel, shell, mock
+        self.exec_mode = exec_mode
+        self.context_name = "loading…"
+        self.user_name = "loading…"
+        self.sub_names: dict[str, str] = {}
+        self.alert = False
+
+    def on_mount(self) -> None:
+        self.register_theme(Theme(
+            name="k9s", dark=True, primary=C_BORDER, secondary=C_SCOPE, accent=C_LABEL,
+            success=C_OK, warning=C_LABEL, error=C_ALERT,
+            background="#000000", surface="#0d1117", panel="#161b22", foreground=C_VALUE))
+        self.theme = "k9s"
+        self.push_screen(AppsScreen(self.initial_env))
+        self.load_context()
+
+    @work(thread=True, group="context", exit_on_error=False)
+    def load_context(self) -> None:
+        """Header info: which subscriptions and which user we are looking through."""
+        try:
+            subs = self.az.subscriptions()
+            wanted = [x.lower() for x in self.subscription_filter]
+            names = [s.get("displayName", s["subscriptionId"]) for s in subs
+                     if not wanted or s["subscriptionId"].lower() in wanted
+                     or s.get("displayName", "").lower() in wanted]
+            context = names[0] if len(names) == 1 else f"{len(names)} subscriptions"
+            by_id = {s["subscriptionId"]: s.get("displayName", s["subscriptionId"]) for s in subs}
+            user = self.az.identity()
+        except Exception as exc:
+            context, user, by_id = f"error: {exc}"[:40], "-", {}
+
+        def apply() -> None:
+            self.context_name, self.user_name, self.sub_names = context, user, by_id
+            if isinstance(self.screen, K9sScreen):
+                self.screen.refresh_chrome()
+        self.call_from_thread(apply)
+
+    # ---- clipboard
+    def copy_to_clipboard(self, text: str) -> None:
+        super().copy_to_clipboard(text)  # OSC 52: works in Windows Terminal and most modern terminals
+        if not self.mock:
+            native_copy(text)            # also the OS clipboard, for terminals without OSC 52
+
+    def copy_text(self, text: str, what: str = "text") -> None:
+        self.copy_to_clipboard(text)
+        self.notify(f"Copied {what} to clipboard")
+
+    # ---- links
+    # ---- safety
+    def is_read_only(self, env: str) -> bool:
+        return self.config.is_read_only(env)
+
+    def guard(self, env: str, what: str) -> bool:
+        """Block writes in protected environments (prod by default). True means 'go ahead'."""
+        if self.is_read_only(env):
+            self.notify(f"{env} is read-only in your config, so {what} is blocked here.\n"
+                        f"Change read_only in {self.config.path or 'your config file'} to allow it.",
+                        severity="warning", timeout=10)
+            return False
+        return True
+
+    def context_for(self, app: AppInfo | None) -> str:
+        """Subscription name of the selected app, like the context line in k9s."""
+        if app and (name := self.sub_names.get(app.sub)):
+            return name
+        return self.context_name
+
+    def open_portal(self, app: AppInfo) -> None:
+        webbrowser.open(f"https://portal.azure.com/#resource{app.id}")
+
+    def open_url(self, app: AppInfo) -> None:
+        if app.fqdn:
+            webbrowser.open(f"https://{app.fqdn}")
+        else:
+            self.notify("This app has no ingress URL", severity="warning")
+
+    # ---- replicas, logs, shell
+    @work(thread=True, group="pick", exit_on_error=False)
+    def first_replica_then(self, app: AppInfo, what: str) -> None:
+        try:
+            if not app.revisions:
+                app.apply_revisions(self.az.revisions(app.id))
+            rev = app.primary_revision()
+            replicas = self.az.replicas(app.id, rev) if rev else []
+        except Exception as exc:
+            self.call_from_thread(self.notify, f"{app.name}: {exc}", severity="error", timeout=10)
+            return
+        for rep in replicas:
+            for c in _p(rep, "containers") or []:
+                target = (app, rev, rep["name"], c["name"])
+                if what == "logs":
+                    self.call_from_thread(self.push_screen, LogScreen(*target))
+                else:
+                    self.call_from_thread(self.exec_into, *target, inline=(what == "shell_here"))
+                return
+        self.call_from_thread(self.notify, f"{app.name} has no running replicas (scaled to zero?)",
+                              severity="warning")
+
+    def exec_into(self, app: AppInfo, revision: str, replica: str, cname: str, inline: bool = False) -> None:
+        if not self.guard(app.env, "opening a shell"):
+            return
+        args = ["containerapp", "exec", "-n", app.name, "-g", app.rg, "--subscription", app.sub,
+                "--revision", revision, "--replica", replica, "--container", cname, "--command", self.shell]
+        pretty = "az " + " ".join(args)
+        mode = "inline" if inline else self.exec_mode
+        if self.mock:
+            where = "in this terminal" if mode == "inline" else "in a new terminal tab"
+            self.notify(f"mock mode, would run {where}:\n{pretty}", timeout=8)
+            return
+        if not shutil.which("az"):
+            self.notify("Azure CLI (az) not found on PATH", severity="error")
+            return
+        if mode in ("auto", "window"):
+            try:
+                where = open_in_new_terminal(f"{app.name} ({app.env})", ["az", *args])
+                self.notify(f"Shell for {app.name} opened in {where}.\nThis view keeps running.", timeout=8)
+                return
+            except Exception as exc:
+                if mode == "window":
+                    self.copy_to_clipboard(pretty)
+                    self.notify(f"Couldn't open a new terminal ({exc}). Command copied to clipboard.",
+                                severity="error", timeout=12)
+                    return
+                self.notify(f"Couldn't open a new terminal ({exc}); opening the shell here.", severity="warning")
+        self._exec_here(args, pretty)
+
+    def _exec_here(self, args: list[str], pretty: str) -> None:
+        az = shutil.which("az") or "az"
+        try:
+            with self.suspend():
+                time.sleep(0.2)
+                _flush_console_input()
+                print(f"\n> {pretty}\n  leave the shell with 'exit' or Ctrl+D to come back to acapilot\n", flush=True)
+                result = subprocess.run([az, *args])
+                print(f"\nShell closed (exit code {result.returncode}). Press Enter to return to acapilot…",
+                      flush=True)
+                try:
+                    input()
+                except EOFError:
+                    pass
+        except SuspendNotSupported:
+            self.copy_to_clipboard(pretty)
+            self.notify("This terminal can't hand over to a shell. Command copied to clipboard.",
+                        severity="warning", timeout=10)
