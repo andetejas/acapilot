@@ -114,7 +114,32 @@ pipx install .                 # or: pip install -e ".[dev]" for development
 az login
 ```
 
+For a team of developers, **pipx is the simplest distribution today**: it installs
+the isolated Python application, keeps the `acapilot` command on `PATH`, and updates
+cleanly with `pipx upgrade acapilot`. Chocolatey is a good later option for managed
+Windows rollout, but it should publish the signed PyInstaller executable from the
+release pipeline rather than ask developers to install Python dependencies.
+
 No install needed to try it: `python -m acapilot --mock` from a clone works too.
+
+### Windows release package
+
+Version tags publish a self-contained Windows executable and NuGet package to the
+GitHub Release. NuGet is useful for internal artifact distribution; it does not
+automatically add the command to `PATH` like Chocolatey does.
+
+```powershell
+# Download acapilot.0.9.0.nupkg from the v0.9.0 GitHub Release, then:
+nuget install .\acapilot.0.9.0.nupkg -OutputDirectory .
+& .\acapilot.0.9.0\tools\acapilot.exe --version
+```
+
+The first release is created by pushing a version tag:
+
+```powershell
+git tag v0.9.0
+git push origin v0.9.0
+```
 
 ### Run
 

@@ -95,18 +95,17 @@ stages:
               pip install pyinstaller
             displayName: 'Install package + PyInstaller'
           - script: |
-              cd packaging
               pyinstaller acapilot.spec --noconfirm
             displayName: 'Build acapilot.exe'
           # Replace with your org's actual code-signing task (e.g. an Azure
           # Trusted Signing / SignTool / SigningPipeline task using the
           # existing enterprise cert — never a self-signed cert).
           - script: |
-              echo "Sign packaging\dist\acapilot.exe here with the org's code-signing process."
+              echo "Sign dist\acapilot.exe here with the org's code-signing process."
             displayName: 'Code sign acapilot.exe (placeholder — wire up signing task)'
           - task: PublishPipelineArtifact@1
             inputs:
-              targetPath: 'packaging/dist/acapilot.exe'
+              targetPath: 'dist/acapilot.exe'
               artifactName: 'acapilot-exe'
 
       - job: PackageAndPublish
@@ -117,15 +116,17 @@ stages:
           - task: DownloadPipelineArtifact@2
             inputs:
               artifactName: 'acapilot-exe'
-              targetPath: 'packaging/chocolatey/tools'
+              targetPath: 'tools'
           - script: |
-              choco pack packaging\chocolatey\acapilot.nuspec --outputdirectory packaging\chocolatey\out
+              choco pack acapilot.nuspec --outputdirectory chocolatey-out
             displayName: 'choco pack'
           # Replace <NEXUS_CHOCO_FEED_URL> / <NEXUS_PYPI_FEED_URL> with your
           # org's actual internal Nexus repository URLs, and store the API
           # key as a secret pipeline variable (never commit it).
-          - script: |
-              choco push packaging\chocolatey\out\acapilot.0.9.0.nupkg --source="<NEXUS_CHOCO_FEED_URL>" --api-key=$(NEXUS_CHOCO_API_KEY)
+          - powershell: |
+              $package = Get-ChildItem chocolatey-out\*.nupkg | Select-Object -First 1
+              if (-not $package) { throw "Chocolatey package was not created." }
+              choco push $package.FullName --source="<NEXUS_CHOCO_FEED_URL>" --api-key=$(NEXUS_CHOCO_API_KEY)
             displayName: 'Publish .nupkg to Nexus (placeholder — set NEXUS_CHOCO_FEED_URL + secret variable)'
           - script: |
               pip install --upgrade build twine

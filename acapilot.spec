@@ -2,7 +2,7 @@
 """Reproducible PyInstaller build for acapilot.
 
 Usage (from repo root):
-    pyinstaller packaging/acapilot.spec
+    pyinstaller acapilot.spec
 
 Produces a single-file console executable: dist/acapilot(.exe)
 

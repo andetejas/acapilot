@@ -33,11 +33,16 @@ def _error_text(resp) -> str:
 class AzureClient:
     """Talks to ARM / Resource Graph / ACA log stream using your `az login` session."""
 
+    MAX_PAGES = 1000
+    MAX_ROWS = 100_000
+
     def __init__(self) -> None:
         from azure.identity import AzureCliCredential
         self._cred = AzureCliCredential(process_timeout=60)
         self._token = None
         self._lock = threading.Lock()
+        self._subscriptions_lock = threading.Lock()
+        self._subscriptions_cache: tuple[float, list[dict]] | None = None
         self._http = requests.Session()
         self.calls = 0        # for the header, so you can see how hard we hit ARM
         self.throttled = 0
@@ -49,7 +54,7 @@ class AzureClient:
                     self._token = self._cred.get_token(f"{ARM}/.default")
                 except Exception as exc:
                     raise AzureError(f"No Azure CLI token, run 'az login' ({exc})") from exc
-            return {"Authorization": f"Bearer {self._token.token}"}
+            return {"Authorization": "Bearer " + self._token.token}
 
     RETRY_CODES = (429, 500, 502, 503, 504)
 
@@ -82,10 +87,18 @@ class AzureClient:
 
     def _list(self, path: str, api: str = API) -> list:
         url, out = f"{ARM}{path}?api-version={api}", []
-        while url:
+        seen: set[str] = set()
+        while url and len(seen) < self.MAX_PAGES:
+            if url in seen:
+                raise AzureError("Azure returned a repeated pagination link")
+            seen.add(url)
             data = self._call("GET", url).json()
             out.extend(data.get("value", []))
+            if len(out) > self.MAX_ROWS:
+                raise AzureError(f"Azure response exceeded {self.MAX_ROWS:,} rows")
             url = data.get("nextLink")
+        if url:
+            raise AzureError(f"Azure response exceeded {self.MAX_PAGES:,} pages")
         return out
 
     def identity(self) -> str:
@@ -97,22 +110,38 @@ class AzureClient:
         except Exception:
             return "-"
 
-    def subscriptions(self) -> list[dict]:
-        return [s for s in self._list("/subscriptions", "2022-12-01") if s.get("state") == "Enabled"]
+    def subscriptions(self, max_age: float = 60.0) -> list[dict]:
+        """Return enabled subscriptions, avoiding duplicate concurrent ARM calls."""
+        now = time.monotonic()
+        with self._subscriptions_lock:
+            cached = self._subscriptions_cache
+            if cached and now - cached[0] < max_age:
+                return cached[1]
+            subscriptions = [s for s in self._list("/subscriptions", "2022-12-01")
+                             if s.get("state") == "Enabled"]
+            self._subscriptions_cache = (time.monotonic(), subscriptions)
+            return subscriptions
 
     def graph(self, query: str, subscription_ids: list[str]) -> list[dict]:
         rows, skip = [], None
-        while True:
+        seen: set[str] = set()
+        for _ in range(self.MAX_PAGES):
             options = {"resultFormat": "objectArray", "$top": 1000}
             if skip:
+                if skip in seen:
+                    raise AzureError("Azure returned a repeated Resource Graph continuation token")
+                seen.add(skip)
                 options["$skipToken"] = skip
             data = self._call(
                 "POST", f"{ARM}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
                 json={"subscriptions": subscription_ids, "query": query, "options": options}).json()
             rows.extend(data.get("data", []))
+            if len(rows) > self.MAX_ROWS:
+                raise AzureError(f"Resource Graph response exceeded {self.MAX_ROWS:,} rows")
             skip = data.get("$skipToken")
             if not skip:
                 return rows
+        raise AzureError(f"Resource Graph response exceeded {self.MAX_PAGES:,} pages")
 
     def revisions(self, app_id: str) -> list:
         return self._list(f"{app_id}/revisions")
@@ -196,8 +225,8 @@ class AzureClient:
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         where = f"{parts.netloc}{parts.path}"
         try:
-            resp = requests.get(clean, headers={"Authorization": f"Bearer {token}"}, params=params,
-                                stream=True, timeout=(15, None))
+            resp = requests.get(clean, headers={"Authorization": "Bearer " + token}, params=params,
+                                stream=True, timeout=(15, 60))
         except requests.RequestException as exc:
             raise AzureError(f"network error at {parts.netloc}: {exc}") from exc
         if resp.status_code >= 400:
@@ -210,8 +239,10 @@ class AzureClient:
                 for raw in resp.iter_lines():
                     if raw:
                         yield raw.decode("utf-8", "replace")
-            except Exception:  # connection closed by us or by the server
-                return
+            except requests.RequestException as exc:
+                raise AzureError(f"log stream disconnected: {exc}") from exc
+            finally:
+                resp.close()
         return lines(), resp.close
 
     @staticmethod
@@ -235,13 +266,16 @@ class AzureClient:
             raise AzureError(f"could not start az: {exc}") from exc
 
         def lines():
-            for raw in proc.stdout:
-                line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                if line:
-                    yield line
-            code = proc.wait()
-            if code:
-                yield f"ERROR az exited with code {code}"
+            try:
+                for raw in proc.stdout:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if line:
+                        yield line
+                code = proc.wait(timeout=5)
+                if code:
+                    yield f"ERROR az exited with code {code}"
+            finally:
+                close()
 
         def close():
             if proc.poll() is None:
@@ -252,4 +286,9 @@ class AzureClient:
                         os.killpg(proc.pid, 9)
                     except OSError:
                         proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
         return lines(), close

@@ -308,7 +308,9 @@ class AppsScreen(K9sScreen):
         if self.command_mode:
             return  # commands only run on enter
         self.query_text = event.value.strip()
-        self._rebuild()
+        # Rebuilding a large DataTable is expensive; coalesce rapid keystrokes
+        # with the existing UI flush tick.
+        self._dirty = True
 
     @on(Input.Submitted, "#filter")
     def _filter_done(self, event: Input.Submitted) -> None:
