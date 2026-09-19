@@ -114,6 +114,19 @@ pipx install .                 # or: pip install -e ".[dev]" for development
 az login
 ```
 
+acapilot does not store Azure credentials. It uses the Azure CLI session from
+`az login`. To manage that session through the command, use:
+
+```powershell
+acapilot --login     # opens Azure's normal interactive login flow, then exits
+acapilot             # starts the TUI using that session
+acapilot --logout    # signs the Azure CLI session out, then exits
+```
+
+Login is intentionally not forced on every startup, and logout is not automatic
+when the TUI closes, because both actions affect the shared Azure CLI session and
+could interrupt other Azure tools running under the same account.
+
 For a team of developers, **pipx is the simplest distribution today**: it installs
 the isolated Python application, keeps the `acapilot` command on `PATH`, and updates
 cleanly with `pipx upgrade acapilot`. Chocolatey is a good later option for managed
@@ -140,6 +153,15 @@ The first release is created by pushing a version tag:
 git tag v0.9.0
 git push origin v0.9.0
 ```
+
+### SmartScreen warning
+
+Windows SmartScreen may show “Unknown publisher” for the GitHub Release executable
+until it has a trusted Authenticode signature and reputation. This is not fixed by
+changing Python code. For production distribution, sign `acapilot.exe` with an
+organization certificate or Azure Trusted Signing before publishing it. Until then,
+verify the SHA-256 checksum shown on the GitHub Release and use **More info → Run
+anyway** only when the file came from the expected repository release.
 
 ### Run
 

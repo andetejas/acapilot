@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import shutil
+import subprocess
 import sys
 
 from . import __version__, branding, debug
@@ -28,6 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--debug", nargs="?", const="", metavar="PATH",
                    help=f"write a debug log (default {debug.default_path()})")
     p.add_argument("--mock", action="store_true", help="use fake data, no Azure needed")
+    auth = p.add_mutually_exclusive_group()
+    auth.add_argument("--login", action="store_true", help="run 'az login' and exit")
+    auth.add_argument("--logout", action="store_true", help="run 'az logout' and exit")
     p.add_argument("--version", action="version", version=f"{branding.APP_NAME} {__version__}")
     return p
 
@@ -59,6 +64,9 @@ def resolve(args) -> config_mod.Config:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    if args.login or args.logout:
+        _run_auth_command("login" if args.login else "logout")
+        return
     if args.write_config:
         print(f"Config written to {config_mod.write_sample(args.config)}")
         return
@@ -84,6 +92,17 @@ def main(argv: list[str] | None = None) -> None:
     app.run()
     if cfg.note:
         print(cfg.note)
+
+def _run_auth_command(action: str) -> None:
+    az = shutil.which("az")
+    if not az:
+        sys.exit("Azure CLI ('az') was not found on PATH. Install it, then run 'az login'.")
+    try:
+        result = subprocess.run([az, action], check=False)
+    except OSError as exc:
+        sys.exit(f"Could not run Azure CLI: {exc}")
+    if result.returncode:
+        sys.exit(f"'az {action}' failed with exit code {result.returncode}.")
 
 
 if __name__ == "__main__":  # pragma: no cover
