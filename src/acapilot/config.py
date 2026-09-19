@@ -1,0 +1,111 @@
+"""Config file support: ~/.acapilot/config.toml (override with --config or ACAPILOT_CONFIG).
+
+Everything is optional. Command line flags always win over the file.
+
+    env = "dev"                 # start filtered to this environment
+    refresh = 30                # seconds
+    parallel = 8
+    shell = "sh"
+    exec = "auto"               # auto | window | inline
+    logs = "auto"               # auto | rest | az
+    subscriptions = ["RFC-COMMON-NPRD-02"]
+    read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
+    show_secrets = true         # allow revealing secret values at all
+
+    [theme]
+    label = "#f0a45d"
+    border = "#2f81f7"
+"""
+from __future__ import annotations
+
+import fnmatch
+import os
+from dataclasses import dataclass, field
+
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None
+
+DEFAULT_READ_ONLY = ["*prd*", "*prod*", "*production*"]
+
+
+@dataclass
+class Config:
+    env: str = ""
+    subscriptions: list[str] = field(default_factory=list)
+    refresh: int = 30
+    parallel: int = 8
+    shell: str = "sh"
+    exec_mode: str = "auto"
+    logs: str = "auto"
+    read_only: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ONLY))
+    show_secrets: bool = True
+    theme: dict = field(default_factory=dict)
+    path: str = ""
+    note: str = ""
+
+    def is_read_only(self, env: str) -> bool:
+        """True when writes (restart, shell, secrets) are blocked for this environment."""
+        name = (env or "").lower()
+        return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in self.read_only)
+
+
+def default_path() -> str:
+    return os.environ.get("ACAPILOT_CONFIG") or os.path.join(
+        os.path.expanduser("~"), ".acapilot", "config.toml")
+
+
+def load(path: str | None = None) -> Config:
+    """Read the config file if present. A broken file never stops the app; it reports a note."""
+    cfg = Config()
+    cfg.path = path or default_path()
+    if not os.path.exists(cfg.path):
+        cfg.path = ""
+        return cfg
+    if tomllib is None:
+        cfg.note = "config file ignored: Python 3.11+ is needed to read TOML"
+        return cfg
+    try:
+        with open(cfg.path, "rb") as fh:
+            data = tomllib.load(fh)
+    except Exception as exc:
+        cfg.note = f"config file could not be read ({exc})"
+        return cfg
+    cfg.env = str(data.get("env", cfg.env))
+    cfg.subscriptions = [str(x) for x in data.get("subscriptions", cfg.subscriptions)]
+    cfg.refresh = int(data.get("refresh", cfg.refresh))
+    cfg.parallel = int(data.get("parallel", cfg.parallel))
+    cfg.shell = str(data.get("shell", cfg.shell))
+    cfg.exec_mode = str(data.get("exec", cfg.exec_mode))
+    cfg.logs = str(data.get("logs", cfg.logs))
+    if "read_only" in data:
+        cfg.read_only = [str(x) for x in data["read_only"]]
+    cfg.show_secrets = bool(data.get("show_secrets", cfg.show_secrets))
+    cfg.theme = dict(data.get("theme", {}))
+    return cfg
+
+
+SAMPLE = '''# acapilot configuration — see https://github.com/your-org/acapilot
+env = "dev"
+refresh = 30
+parallel = 8
+shell = "sh"
+exec = "auto"            # auto | window | inline
+logs = "auto"            # auto | rest | az
+read_only = ["*prd*", "*prod*"]
+show_secrets = true
+
+[theme]
+# label = "#f0a45d"
+# border = "#2f81f7"
+'''
+
+
+def write_sample(path: str | None = None) -> str:
+    path = path or default_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(SAMPLE)
+    return path

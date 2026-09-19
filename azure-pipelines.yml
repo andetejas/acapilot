@@ -1,0 +1,135 @@
+trigger:
+  branches:
+    include: [main, develop]
+  tags:
+    include: [v*]
+
+pr:
+  branches:
+    include: [main, develop]
+
+variables:
+  - name: isTag
+    value: $[startsWith(variables['Build.SourceBranch'], 'refs/tags/v')]
+
+stages:
+  # ---------------------------------------------------------------------
+  # Stage 1 — runs on every PR and every push: tests, lint, quality gates.
+  # ---------------------------------------------------------------------
+  - stage: Verify
+    displayName: 'Test, Lint & Security'
+    jobs:
+      - job: TestMatrix
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          matrix:
+            Python310:
+              python.version: '3.10'
+            Python312:
+              python.version: '3.12'
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(python.version)'
+          - script: pip install -e ".[dev]"
+            displayName: Install
+          - script: ruff check src tests
+            displayName: Lint
+          - script: pytest --junitxml=junit/test-results.xml --cov=acapilot --cov-report=xml
+            displayName: Test
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFiles: 'junit/test-results.xml'
+              testRunTitle: 'acapilot $(python.version)'
+          - task: PublishCodeCoverageResults@2
+            condition: succeededOrFailed()
+            inputs:
+              summaryFileLocation: 'coverage.xml'
+
+      - job: SonarQube
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.12'
+          - script: pip install -e ".[dev]"
+            displayName: Install
+          # Replace with your org's SonarQube service connection / extension task
+          # (SonarQubePrepare@5 / SonarQubeAnalyze@5 / SonarQubePublish@5) once
+          # the Sonar project key + service connection exist for this repo.
+          - script: |
+              echo "Wire up SonarQube analysis here (SonarQubePrepare/Analyze/Publish tasks)."
+              echo "Requires: Sonar service connection + project key in this pipeline's variable group."
+            displayName: 'SonarQube analysis (placeholder — wire up service connection)'
+
+      - job: Trivy
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - script: |
+              curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+              trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret .
+            displayName: 'Trivy filesystem & dependency scan (fails on HIGH/CRITICAL)'
+
+  # ---------------------------------------------------------------------
+  # Stage 2 — only on version tags (v0.9.0, v1.0.0, ...): build, sign,
+  # package, publish. Never runs on every commit.
+  # ---------------------------------------------------------------------
+  - stage: Release
+    displayName: 'Build, Sign & Publish'
+    dependsOn: Verify
+    condition: and(succeeded(), eq(variables.isTag, 'true'))
+    jobs:
+      - job: BuildWindowsExe
+        pool:
+          vmImage: windows-latest
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.12'
+          - script: |
+              pip install -e .
+              pip install pyinstaller
+            displayName: 'Install package + PyInstaller'
+          - script: |
+              pyinstaller acapilot.spec --noconfirm
+            displayName: 'Build acapilot.exe'
+          # Replace with your org's actual code-signing task (e.g. an Azure
+          # Trusted Signing / SignTool / SigningPipeline task using the
+          # existing enterprise cert — never a self-signed cert).
+          - script: |
+              echo "Sign dist\acapilot.exe here with the org's code-signing process."
+            displayName: 'Code sign acapilot.exe (placeholder — wire up signing task)'
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: 'dist/acapilot.exe'
+              artifactName: 'acapilot-exe'
+
+      - job: PackageAndPublish
+        dependsOn: BuildWindowsExe
+        pool:
+          vmImage: windows-latest
+        steps:
+          - task: DownloadPipelineArtifact@2
+            inputs:
+              artifactName: 'acapilot-exe'
+              targetPath: 'tools'
+          - script: |
+              choco pack acapilot.nuspec --outputdirectory chocolatey-out
+            displayName: 'choco pack'
+          # Replace <NEXUS_CHOCO_FEED_URL> / <NEXUS_PYPI_FEED_URL> with your
+          # org's actual internal Nexus repository URLs, and store the API
+          # key as a secret pipeline variable (never commit it).
+          - powershell: |
+              $package = Get-ChildItem chocolatey-out\*.nupkg | Select-Object -First 1
+              if (-not $package) { throw "Chocolatey package was not created." }
+              choco push $package.FullName --source="<NEXUS_CHOCO_FEED_URL>" --api-key=$(NEXUS_CHOCO_API_KEY)
+            displayName: 'Publish .nupkg to Nexus (placeholder — set NEXUS_CHOCO_FEED_URL + secret variable)'
+          - script: |
+              pip install --upgrade build twine
+              python -m build
+              twine upload --repository-url <NEXUS_PYPI_FEED_URL> -u __token__ -p $(NEXUS_PYPI_API_KEY) dist/*
+            displayName: 'Publish wheel/sdist to Nexus PyPI (placeholder — set NEXUS_PYPI_FEED_URL + secret variable)'

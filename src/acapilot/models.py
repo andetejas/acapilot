@@ -1,0 +1,69 @@
+"""The app model and the status decision logic."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .constants import PENDING
+from .util import _p
+
+
+@dataclass
+class AppInfo:
+    id: str
+    name: str
+    env: str
+    rg: str
+    sub: str
+    location: str
+    prov: str
+    running: str
+    latest: str
+    ready: str
+    fqdn: str
+    event_stream: str
+    image: str = ""
+    container_count: int = 0
+    status: str = PENDING
+    replicas: int | None = None
+    revisions: list = field(default_factory=list)
+    error: str = ""
+
+    @classmethod
+    def from_graph(cls, r: dict) -> AppInfo:
+        g = lambda k: r.get(k) or ""  # noqa: E731
+        return cls(id=g("id"), name=g("name"), env=g("env") or "-", rg=g("resourceGroup"),
+                   sub=g("subscriptionId"), location=g("location"), prov=g("prov"),
+                   running=g("running"), latest=g("latest"), ready=g("ready"),
+                   fqdn=g("fqdn"), event_stream=g("eventStream"), image=g("image"),
+                   container_count=int(r.get("containerCount") or 0))
+
+    @property
+    def active(self) -> list:
+        return [r for r in self.revisions if _p(r, "active")]
+
+    def primary_revision(self) -> str:
+        act = sorted(self.active, key=lambda r: _p(r, "replicas") or 0, reverse=True)
+        return act[0]["name"] if act else (self.ready or self.latest)
+
+    def apply_revisions(self, revisions: list) -> None:
+        self.revisions, self.error = revisions, ""
+        act = self.active
+        self.replicas = sum(int(_p(r, "replicas") or 0) for r in act)
+        running = " ".join(str(_p(r, "runningState") or "") for r in act).lower()
+        health = [str(_p(r, "healthState") or "") for r in act]
+        prov = self.prov.lower()
+        if prov == "failed" or "failed" in running or "degraded" in running:
+            self.status = "FAILED"
+        elif self.running.lower() == "stopped" or not act:
+            self.status = "STOPPED"
+        elif any(x in prov for x in ("inprogress", "updating", "deploying")) or \
+                any(x in running for x in ("activating", "processing", "provisioning")):
+            self.status = "DEPLOYING"
+        elif self.latest and self.ready and self.latest != self.ready:
+            self.status = "REV-FAIL"
+        elif "Unhealthy" in health:
+            self.status = "UNHEALTHY"
+        elif self.replicas == 0:
+            self.status = "IDLE"
+        else:
+            self.status = "UP"

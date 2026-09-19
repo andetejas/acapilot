@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.9.0 — First packaged release
+- Installable Python package with `pipx` and a self-contained Windows executable
+- NuGet package and GitHub Release workflow for Windows developers
+- Mock mode, Azure authentication, bounded pagination and safer log process cleanup
+
+## 0.8.0 — Phase 1: harden the foundation
+- Split the single file into an installable package (`pipx install .`, `acapilot` command)
+- Config file `~/.acapilot/config.toml` (`--write-config` to create one)
+- Read-only environments: restarts, shells and secret values blocked in prod by default
+- `--debug` log with every Azure call, status, timing and `x-ms-request-id`
+- Test suite (status engine, log colouring, config, Azure retries, UI smoke tests) and CI for GitHub Actions and Azure Pipelines
+- `--version`, `--read-only`, theme overrides from config
+
+## 0.7.1
+- Per-environment status loading, retry/backoff on throttling, debounced redraws,
+  adaptive refresh, never-blank detail screen, per-app context, API call counters
+
+## 0.7.0
+- k9s-style skin: header info block, key hints, logo, framed titles, breadcrumbs,
+  `:` commands, environment number keys, `?` help
+
+## 0.6.0
+- Shell in a new terminal tab, selectable and copyable logs, save to file,
+  image columns, describe screen (service, containers, env vars, secrets, scale, JSON)
+
+## 0.5.0
+- First TUI: app list with status, revisions and replicas, live logs with fallback,
+  log colouring, exec, restart, mock mode
