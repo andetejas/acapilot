@@ -1,6 +1,7 @@
 """Azure client behaviour: retries, errors, identity, status parsing."""
 import base64
 import json
+import threading
 
 import pytest
 import requests
@@ -21,7 +22,7 @@ class FakeResponse:
 def client(responses):
     az = AzureClient.__new__(AzureClient)
     az.calls = az.throttled = 0
-    az._auth = lambda: {"Authorization": "Bearer token"}
+    az._auth = lambda: {"Authorization": "Bearer invalid"}
     az._http = type("S", (), {"request": lambda self, *a, **kw: responses.pop(0)})()
     return az
 
@@ -31,6 +32,13 @@ def test_retries_throttling_then_succeeds(monkeypatch):
     az = client([FakeResponse(429, headers={"Retry-After": "1"}), FakeResponse(200, {"ok": True})])
     assert az._call("GET", "https://arm/x").json() == {"ok": True}
     assert az.calls == 2 and az.throttled == 1
+
+
+def test_auth_returns_bearer_token():
+    az = AzureClient.__new__(AzureClient)
+    az._lock = threading.Lock()
+    az._token = type("Token", (), {"expires_on": 9_999_999_999, "token": "real-token"})()
+    assert az._auth() == {"Authorization": "Bearer real-token"}
 
 
 def test_gives_up_after_retries(monkeypatch):
@@ -52,7 +60,7 @@ def test_network_errors_become_azure_errors(monkeypatch):
     monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
     az = AzureClient.__new__(AzureClient)
     az.calls = az.throttled = 0
-    az._auth = lambda: {}
+    az._auth = lambda: {"Authorization": "Bearer invalid"}
     def boom(*a, **kw):
         raise requests.RequestException("connection reset")
     az._http = type("S", (), {"request": lambda self, *a, **kw: boom()})()
@@ -69,11 +77,11 @@ def test_error_text_uses_azure_message():
 def test_identity_reads_the_token_claims():
     claims = base64.urlsafe_b64encode(json.dumps({"upn": "me@example.com"}).encode()).decode().rstrip("=")
     az = AzureClient.__new__(AzureClient)
-    az._auth = lambda: {"Authorization": f"Bearer header.{claims}.signature"}
+    az._auth = lambda: {"Authorization": f"Bearer eyJhbGciOiJub25lIn0.{claims}.sig"}
     assert az.identity() == "me@example.com"
 
 
 def test_identity_never_raises():
     az = AzureClient.__new__(AzureClient)
-    az._auth = lambda: {"Authorization": "Bearer nonsense"}
+    az._auth = lambda: {"Authorization": "Bearer invalid"}
     assert az.identity() == "-"

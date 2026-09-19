@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — First packaged release
+- Installable Python package with `pipx` and a self-contained Windows executable
+- NuGet package and GitHub Release workflow for Windows developers
+- Mock mode, Azure authentication, bounded pagination and safer log process cleanup
+
 ## 0.8.0 — Phase 1: harden the foundation
 - Split the single file into an installable package (`pipx install .`, `acapilot` command)
 - Config file `~/.acapilot/config.toml` (`--write-config` to create one)

@@ -1,22 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>acapilot</id>
     <version>0.9.0</version>
-    <packageSourceUrl>https://github.com/your-org/acapilot</packageSourceUrl>
-    <owners>your-org</owners>
+    <owners>andetejas</owners>
     <title>ACA Pilot</title>
-    <authors>your-org</authors>
-    <projectUrl>https://github.com/your-org/acapilot</projectUrl>
+    <authors>andetejas</authors>
+    <projectUrl>https://github.com/andetejas/acapilot</projectUrl>
     <!-- iconUrl left out on purpose: point this at an internal Nexus-hosted
          icon before publishing, or Chocolatey community-repo validation
          rules (not relevant for a private/internal feed) may complain. -->
     <copyright>your-org</copyright>
-    <licenseUrl>https://github.com/your-org/acapilot/blob/main/LICENSE</licenseUrl>
+    <licenseUrl>https://github.com/andetejas/acapilot/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <projectSourceUrl>https://github.com/your-org/acapilot</projectSourceUrl>
-    <docsUrl>https://github.com/your-org/acapilot/blob/main/README.md</docsUrl>
-    <bugTrackerUrl>https://github.com/your-org/acapilot/issues</bugTrackerUrl>
+    <repository type="git" url="https://github.com/andetejas/acapilot" />
     <tags>acapilot azure container-apps aca k9s tui devops</tags>
     <summary>A k9s-style terminal UI for Azure Container Apps</summary>
     <description>
@@ -25,10 +22,10 @@ Container Apps across subscriptions and environments: apps, revisions,
 replicas, logs and events, with Azure RBAC-backed authentication (no
 shared service principal, no manual client/tenant secrets).
 
-Internal package — distributed via this organization's Nexus Chocolatey
-feed only. Source is not included in this package.
+This package contains the self-contained Windows executable. It is intended
+for installation from a GitHub Release or an internal NuGet feed.
     </description>
-    <releaseNotes>https://github.com/your-org/acapilot/blob/main/CHANGELOG.md</releaseNotes>
+    <releaseNotes>https://github.com/andetejas/acapilot/blob/main/CHANGELOG.md</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

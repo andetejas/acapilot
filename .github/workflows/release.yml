@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pyinstaller
+
+      - name: Test
+        run: python -m pytest
+
+      - name: Build executable
+        shell: pwsh
+        run: pyinstaller acapilot.spec --noconfirm --clean
+
+      - name: Smoke test executable
+        shell: pwsh
+        run: .\dist\acapilot.exe --version
+
+      - name: Install NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Build NuGet package
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_VERSION.TrimStart('v')
+          .\scripts\package-nuget.ps1 -Version $version
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/acapilot.exe
+            artifacts/acapilot.*.nupkg
