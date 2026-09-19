@@ -58,3 +58,10 @@ def test_broken_file_is_reported_not_fatal(tmp_path):
 def test_write_sample_creates_a_usable_file(tmp_path):
     path = config_mod.write_sample(str(tmp_path / "new.toml"))
     assert config_mod.load(path).env == "dev"
+
+
+def test_auth_actions_are_mutually_exclusive():
+    assert build_parser().parse_args(["--login"]).login
+    assert build_parser().parse_args(["--logout"]).logout
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--login", "--logout"])
