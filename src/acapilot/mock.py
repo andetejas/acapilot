@@ -107,8 +107,14 @@ class MockAzure:
     def identity(self):
         return "you@example.com (mock)"
 
-    def subscriptions(self):
-        return [{"subscriptionId": "0000-mock", "displayName": "RFC-COMMON-NPRD-02 (mock)"}]
+    def subscriptions(self, max_age=60.0):
+        return [
+            {"subscriptionId": "0000-mock", "displayName": "RFC-COMMON-NPRD-02 (mock)"},
+            {"subscriptionId": "0001-mock", "displayName": "RFC-COMMON-PRD-01 (mock)"},
+        ]
+
+    def resource_groups(self, subscription_id):
+        return sorted({row["resourceGroup"] for row in self.rows if row["subscriptionId"] == subscription_id})
 
     def graph(self, query, subs):
         time.sleep(0.2)

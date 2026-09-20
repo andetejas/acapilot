@@ -122,6 +122,12 @@ class AzureClient:
             self._subscriptions_cache = (time.monotonic(), subscriptions)
             return subscriptions
 
+    def resource_groups(self, subscription_id: str) -> list[str]:
+        """Return resource-group names visible in one subscription."""
+        return [group.get("name", "") for group in self._list(
+            f"/subscriptions/{subscription_id}/resourceGroups", "2021-04-01"
+        ) if group.get("name")]
+
     def graph(self, query: str, subscription_ids: list[str]) -> list[dict]:
         rows, skip = [], None
         seen: set[str] = set()
