@@ -31,8 +31,8 @@ dev = ["pytest>=8.0", "pytest-cov", "ruff>=0.5"]
 acapilot = "acapilot.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/your-org/acapilot"
-Issues = "https://github.com/your-org/acapilot/issues"
+Homepage = "https://github.com/andetejas/acapilot"
+Issues = "https://github.com/andetejas/acapilot/issues"
 
 [tool.hatch.version]
 path = "src/acapilot/__init__.py"

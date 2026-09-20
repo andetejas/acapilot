@@ -137,3 +137,23 @@ def test_help_screen_opens_and_closes():
             await pilot.pause(0.3)
             assert type(app.screen).__name__ == "AppsScreen"
     run(scenario)
+
+
+def test_context_picker_and_auth_shortcuts_are_visible():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.5)
+            await pilot.press("g")
+            await pilot.pause(0.3)
+            assert type(app.screen).__name__ == "ContextScreen"
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            assert type(app.screen).__name__ == "AppsScreen"
+            await pilot.press("L")
+            await pilot.pause(0.2)
+            assert app._notifications
+            await pilot.press("K")
+            await pilot.pause(0.2)
+            assert app._notifications
+    run(scenario)

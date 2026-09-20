@@ -78,7 +78,7 @@ acapilot puts those resources back into a keyboard-driven terminal view.
 | `scripts/aca-status.sh` | One-shot status table (bash + `az` + `jq`) | CI checks, quick snapshots, scripting, `watch` mode |
 | `tests/` | Unit and UI tests, run against mock Azure data | Before every commit; they run in CI |
 | `tools/rename.py` | Rebrands the whole project in one command | If you pick a different name |
-| `.github/workflows/ci.yml`, `azure-pipelines.yml` | Lint + tests on GitHub Actions and Azure Pipelines | — |
+| `.github/workflows/ci.yml` | Lint + tests on GitHub Actions | — |
 
 ```
 acapilot/
@@ -253,6 +253,9 @@ Needs `az` (logged in) and `jq`. Works in Linux, macOS, WSL and Git Bash.
 3. **Sign in to Azure.** Run `acapilot --login`, or run `az login` directly.
    Select the tenant and subscriptions that contain your Container Apps.
    acapilot reuses this Azure CLI session and never stores your credentials.
+   If a cached Azure CLI session is found, acapilot tells you who is signed in
+   instead of silently pretending to perform a new login. Press `L` in the apps
+   screen to open a fresh Azure login, or `K` to log out and close acapilot.
 4. **Start the TUI.** Run `acapilot`. The first screen loads all accessible
    Container Apps. Use `acapilot -e dev` to start in a matching environment,
    or `acapilot -s <subscription-id>` to limit the subscription scope.
@@ -260,14 +263,19 @@ Needs `az` (logged in) and `jq`. Works in Linux, macOS, WSL and Git Bash.
    user, environment, app counts, replica counts, problems, and refresh time.
    The table shows status, environment, app, replicas, image, active revision,
    and a diagnostic note.
-6. **Investigate a problem.** Select an app and press `Enter` for revisions and
+6. **Choose the Azure context.** On the apps screen press `g` to choose a
+   subscription and resource group. Choose **All subscriptions** or
+   **All resource groups** to clear a scope. The header and frame title show
+   the active scope, and the app table reloads immediately. Use `e` or `1`–`9`
+   for environment filters inside that scope.
+7. **Investigate a problem.** Select an app and press `Enter` for revisions and
    replicas. Press `a` to include inactive revisions, `d` to inspect configuration,
    and `l` to stream logs from a selected replica.
-7. **Take an action carefully.** Use `x` for a shell in a new terminal tab,
+8. **Take an action carefully.** Use `x` for a shell in a new terminal tab,
    `X` for a shell in the current terminal, `o` for the Azure portal, or `u`
    for the app URL. Restarting a revision requires confirmation, and production
    environments are read-only by default.
-8. **Get help or exit.** Press `?` for the in-app help screen, `/` to filter,
+9. **Get help or exit.** Press `?` for the in-app help screen, `/` to filter,
    `:` to run a command, `r` to refresh, and `q` to quit. Use
    `acapilot --logout` when you want to end the shared Azure CLI session.
 
@@ -312,7 +320,10 @@ stateDiagram-v2
 | `X` | Shell in this terminal instead |
 | `/` | Filter by app, environment or status (`Esc` clears) |
 | `e` | Cycle environment: dev → qa → uat → … → all |
+| `g` | Choose the Azure subscription and resource group context |
 | `p` | Show only problems (anything not `UP` or `IDLE`) |
+| `L` | Run `az login` interactively and reload the context |
+| `K` | Run `az logout` and close acapilot |
 | `o` | Open the app in the Azure portal |
 | `u` | Open the app's public URL |
 | `r` | Refresh now |
@@ -623,7 +634,7 @@ pytest --cov=acapilot     # coverage (currently ~72%)
 
 The UI tests drive the real screens against `MockAzure` with Textual's `run_test` pilot, so a broken
 key binding or a blank table fails the build. CI runs lint and tests on Python 3.10–3.13, on Linux and
-Windows (`.github/workflows/ci.yml`), and the same steps exist for Azure Pipelines (`azure-pipelines.yml`).
+Windows (`.github/workflows/ci.yml`).
 
 To rename the project (see the name discussion below), run `python tools/rename.py <newname>`: it
 renames the package, the command, the class and every mention in code, docs and CI.
