@@ -86,7 +86,7 @@ def load(path: str | None = None) -> Config:
     return cfg
 
 
-SAMPLE = '''# acapilot configuration — see https://github.com/your-org/acapilot
+SAMPLE = '''# acapilot configuration — see https://github.com/andetejas/acapilot
 env = "dev"
 refresh = 30
 parallel = 8

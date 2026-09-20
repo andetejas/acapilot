@@ -10,7 +10,7 @@
     <!-- iconUrl left out on purpose: point this at an internal Nexus-hosted
          icon before publishing, or Chocolatey community-repo validation
          rules (not relevant for a private/internal feed) may complain. -->
-    <copyright>your-org</copyright>
+    <copyright>andetejas</copyright>
     <licenseUrl>https://github.com/andetejas/acapilot/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <repository type="git" url="https://github.com/andetejas/acapilot" />

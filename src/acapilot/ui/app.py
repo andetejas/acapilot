@@ -71,6 +71,7 @@ class Acapilot(App):
         self.user_name = "loading…"
         self.sub_names: dict[str, str] = {}
         self.alert = False
+        self._auth_notice_shown = False
 
     def on_mount(self) -> None:
         self.register_theme(Theme(
@@ -100,7 +101,52 @@ class Acapilot(App):
             self.context_name, self.user_name, self.sub_names = context, user, by_id
             if isinstance(self.screen, K9sScreen):
                 self.screen.refresh_chrome()
+            if not self.mock and not self._auth_notice_shown:
+                self._auth_notice_shown = True
+                if user == "-":
+                    self.notify("No active Azure CLI login. Press L to sign in or K to log out.",
+                                severity="warning", timeout=10)
+                else:
+                    self.notify("Using the cached Azure CLI session. Press L to sign in again or K to log out.",
+                                timeout=8)
         self.call_from_thread(apply)
+
+    def auth_action(self, action: str) -> bool:
+        """Run Azure CLI authentication interactively without storing credentials in acapilot."""
+        if self.mock:
+            self.notify(f"Mock mode: would run az {action}.", timeout=5)
+            return False
+        az = shutil.which("az")
+        if not az:
+            self.notify("Azure CLI (az) not found on PATH.", severity="error", timeout=10)
+            return False
+        try:
+            with self.suspend():
+                result = subprocess.run([az, action], check=False)
+        except SuspendNotSupported:
+            self.notify("This terminal cannot run interactive Azure CLI authentication.",
+                        severity="error", timeout=10)
+            return False
+        except OSError as exc:
+            self.notify(f"Could not run Azure CLI: {exc}", severity="error", timeout=10)
+            return False
+        if result.returncode:
+            self.notify(f"az {action} failed with exit code {result.returncode}.",
+                        severity="error", timeout=10)
+            return False
+        self.notify(f"Azure CLI {action} completed. Refreshing the current context.", timeout=5)
+        self.load_context()
+        if isinstance(self.screen, AppsScreen):
+            self.screen.sub_ids = None
+            self.screen.load()
+        return True
+
+    def login(self) -> None:
+        self.auth_action("login")
+
+    def logout(self) -> None:
+        if self.auth_action("logout") and not self.mock:
+            self.exit()
 
     # ---- clipboard
     def copy_to_clipboard(self, text: str) -> None:

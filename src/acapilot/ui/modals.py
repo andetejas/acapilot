@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Label, Static
+from textual.widgets import Button, Label, Select, Static
 
 from ..branding import C_ACTION, C_KEY, C_LABEL, C_SCOPE
 
@@ -19,6 +20,8 @@ class HelpScreen(ModalScreen):
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
                        ("/", "filter rows"), (":", "command (env name, all, problems, help, quit)"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
+                       ("g", "choose subscription / resource group"), ("L", "Azure login"),
+                       ("K", "Azure logout"),
                        ("p", "problems only"), ("o", "open in Azure portal"), ("u", "open app URL"),
                        ("r", "refresh now"), ("?", "this help"), ("q", "quit"))),
         ("App detail", (("enter / l", "logs for the selected replica"), ("d", "describe this revision"),
@@ -63,3 +66,51 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def action_answer(self, value: bool) -> None:
         self.dismiss(value)
+
+
+class ContextScreen(ModalScreen[tuple[str, str] | None]):
+    """Choose the subscription and resource-group scope for the apps list."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(
+        self,
+        subscriptions: dict[str, str],
+        resource_groups: list[str],
+        selected_subscription: str = "",
+        selected_resource_group: str = "",
+    ) -> None:
+        super().__init__()
+        self.subscriptions = subscriptions
+        self.resource_groups = resource_groups
+        self.selected_subscription = selected_subscription
+        self.selected_resource_group = selected_resource_group
+
+    def compose(self) -> ComposeResult:
+        sub_options = [("All subscriptions", "")]
+        sub_options.extend((f"{name} ({sub_id})", sub_id)
+                           for sub_id, name in sorted(self.subscriptions.items(), key=lambda x: x[1].lower()))
+        rg_options = [("All resource groups", "")]
+        rg_options.extend((rg, rg) for rg in self.resource_groups)
+        with Vertical(id="dialog"):
+            yield Static(Text("Azure context", style=f"bold {C_LABEL}"))
+            yield Label("Subscription")
+            yield Select(sub_options, value=self.selected_subscription, id="context-subscription")
+            yield Label("Resource group")
+            yield Select(rg_options, value=self.selected_resource_group, id="context-resource-group")
+            with Horizontal():
+                yield Button("Apply", variant="primary", id="context-apply")
+                yield Button("Cancel", id="context-cancel")
+
+    @on(Button.Pressed, "#context-apply")
+    def apply(self) -> None:
+        subscription = self.query_one("#context-subscription", Select).value
+        resource_group = self.query_one("#context-resource-group", Select).value
+        self.dismiss((str(subscription or ""), str(resource_group or "")))
+
+    @on(Button.Pressed, "#context-cancel")
+    def cancel(self) -> None:
+        self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
