@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover
         pass
 
 class Acapilot(App):
-    TITLE = "acapilot"
+    TITLE = "ACAPILOT"
     CSS = f"""
     Screen {{ background: #000000; }}
     #chrome {{ height: 8; padding: 0 1; }}

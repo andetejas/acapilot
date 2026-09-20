@@ -105,10 +105,10 @@ acapilot/
 
 ```bash
 # one command for the whole team; needs Python 3.10+
-pipx install git+https://github.com/your-org/acapilot.git
+pipx install git+https://github.com/andetejas/acapilot.git
 
 # or from a clone
-git clone https://github.com/your-org/acapilot.git && cd acapilot
+git clone https://github.com/andetejas/acapilot.git && cd acapilot
 pipx install .                 # or: pip install -e ".[dev]" for development
 
 az login
@@ -190,7 +190,7 @@ acapilot --debug           # also write ~/.acapilot/debug.log
 | `--debug [PATH]` | off | Log every Azure call with status, timing and `x-ms-request-id` |
 | `--version` | — | Print the version |
 
-> **Windows:** run it inside **Windows Terminal** (a Git Bash, PowerShell or cmd tab). The old standalone Git Bash window (mintty) doesn't handle full-screen terminal apps well; if you must use it, run `winpty python acapilot.py`.
+> **Windows:** run it inside **Windows Terminal** (a Git Bash, PowerShell or cmd tab). The old standalone Git Bash window (mintty) doesn't handle full-screen terminal apps well; if you must use it, run `winpty acapilot`.
 
 ### Configuration
 
@@ -240,6 +240,39 @@ Needs `az` (logged in) and `jq`. Works in Linux, macOS, WSL and Git Bash.
 ---
 
 ## 4. Using acapilot
+
+### First run: step by step
+
+1. **Install the prerequisites.** Use [Windows Terminal](https://aka.ms/terminal),
+   install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli),
+   and make sure `az --version` works in PowerShell.
+2. **Install acapilot.** For Python-based development, use
+   `pipx install .` from a clone. For a Windows-only install, download
+   `acapilot.exe` from the [latest GitHub Release](https://github.com/andetejas/acapilot/releases)
+   and place it in a directory on your `PATH`.
+3. **Sign in to Azure.** Run `acapilot --login`, or run `az login` directly.
+   Select the tenant and subscriptions that contain your Container Apps.
+   acapilot reuses this Azure CLI session and never stores your credentials.
+4. **Start the TUI.** Run `acapilot`. The first screen loads all accessible
+   Container Apps. Use `acapilot -e dev` to start in a matching environment,
+   or `acapilot -s <subscription-id>` to limit the subscription scope.
+5. **Read the apps screen.** The header shows the current Azure context, signed-in
+   user, environment, app counts, replica counts, problems, and refresh time.
+   The table shows status, environment, app, replicas, image, active revision,
+   and a diagnostic note.
+6. **Investigate a problem.** Select an app and press `Enter` for revisions and
+   replicas. Press `a` to include inactive revisions, `d` to inspect configuration,
+   and `l` to stream logs from a selected replica.
+7. **Take an action carefully.** Use `x` for a shell in a new terminal tab,
+   `X` for a shell in the current terminal, `o` for the Azure portal, or `u`
+   for the app URL. Restarting a revision requires confirmation, and production
+   environments are read-only by default.
+8. **Get help or exit.** Press `?` for the in-app help screen, `/` to filter,
+   `:` to run a command, `r` to refresh, and `q` to quit. Use
+   `acapilot --logout` when you want to end the shared Azure CLI session.
+
+For a no-risk trial, run `acapilot --mock`. It uses local sample data and does
+not contact Azure or open real shells.
 
 ### Screens and navigation
 
@@ -364,7 +397,7 @@ Recognised formats include plain `ERROR`/`WARN` tokens (Spring Boot, log4j), JSO
 flowchart LR
     subgraph Local["Your machine"]
         User["You in Windows Terminal"]
-        subgraph TUI["acapilot.py (Textual)"]
+        subgraph TUI["acapilot (Textual)"]
             Apps["AppsScreen<br/>all apps + status"]
             Detail["AppScreen<br/>revisions, replicas, containers"]
             Logs["LogScreen<br/>live logs, colouring, filters"]
@@ -510,7 +543,7 @@ You can paste this into **Resource Graph Explorer** in the portal and pin it to 
 
 There's no separate login: `AzureCliCredential` reuses your `az login` session, and tokens are cached and refreshed 5 minutes before they expire. Anything you can see with `az`, acapilot can see.
 
-### Code map (`acapilot.py`)
+### Code map (`src/acapilot/`)
 
 | Section | Responsibility |
 |---|---|
@@ -538,7 +571,7 @@ There's no separate login: `AzureCliCredential` reuses your `az login` session, 
 | 1. Design | Mapped k9s concepts to ACA; chose Resource Graph + ARM + log stream as data sources | ACA has pods (replicas), they're just hidden |
 | 2. `aca-status.sh` | One-command status for every app, parallel revision checks, colour table, watch mode | Stop clicking through the portal immediately |
 | 3. Git Bash fix | Stopped passing `/subscriptions/...` IDs to `jq.exe` as arguments; strip `\r` from Windows `jq` output; print the first real API error | Git Bash rewrote the IDs as Windows paths, so every app showed `UNKNOWN` |
-| 4. `acapilot.py` TUI | Three screens, filters, env cycling, problems-only, auto-refresh, exec, restart with confirmation, portal/URL shortcuts, mock mode | Interactive, k9s-like workflow |
+| 4. `src/acapilot/ui/` TUI | Three screens, filters, env cycling, problems-only, auto-refresh, exec, restart with confirmation, portal/URL shortcuts, mock mode | Interactive, k9s-like workflow |
 | 5. Focus bug | Hidden filter box stole keyboard focus at startup | Keys were being typed into the invisible filter |
 | 6. Log stream fallback | Replica endpoint → app event stream → az CLI, each attempt shown, clean process shutdown | Real environment returned `HTTP 500` from the log stream |
 | 7. Log colouring | Level-aware red/yellow, stack traces, error/warning counters, `e` errors-only | Errors must stand out; `INFO … 0 errors` must not |
@@ -574,7 +607,7 @@ Everything was tested headlessly against mock data, including a simulation of th
 | Secret values show `(not returned)` or an error | Key Vault reference not resolvable, or missing `listSecrets` permission | Check the identity has Key Vault access; see Permissions |
 | Shell doesn't open, command copied to clipboard | Terminal can't hand over control | Run in Windows Terminal, or paste the copied command |
 | Shell fails immediately | Image has no `sh` (distroless) | Try `--shell bash`; distroless images have no shell at all |
-| Garbled or frozen screen on Windows | Running in mintty | Use Windows Terminal, or `winpty python acapilot.py` |
+| Garbled or frozen screen on Windows | Running in mintty | Use Windows Terminal, or `winpty acapilot` |
 | Logs vanish after a crash | No diagnostic settings on the environment | Environment → Monitoring → Diagnostic settings → send `ContainerAppConsoleLogs` and `ContainerAppSystemLogs` to Log Analytics (all 5 environments) |
 
 ---
