@@ -145,8 +145,9 @@ def test_context_picker_and_auth_shortcuts_are_visible():
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(1.5)
             await pilot.press("g")
-            await pilot.pause(0.3)
+            await pilot.pause(1.0)
             assert type(app.screen).__name__ == "ContextScreen"
+            assert len(app.screen.subscriptions) == 2
             await pilot.press("escape")
             await pilot.pause(0.2)
             assert type(app.screen).__name__ == "AppsScreen"

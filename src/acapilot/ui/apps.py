@@ -348,11 +348,20 @@ class AppsScreen(K9sScreen):
 
     def action_context(self) -> None:
         """Choose subscription and resource-group scope without leaving the TUI."""
-        groups = sorted({a.rg for a in self.all_apps})
+        selected = self.app.subscription_filter[0] if len(self.app.subscription_filter) == 1 else ""
+        self.app.notify("Loading subscriptions and resource groups…", timeout=5)
+        self.app.open_context_picker(selected, self.resource_group_choice, self._show_context_picker)
+
+    def _show_context_picker(
+        self,
+        subscriptions: dict[str, str],
+        resource_groups: dict[str, list[str]],
+        selected_subscription: str,
+        selected_resource_group: str,
+    ) -> None:
+        self.app.sub_names = subscriptions
         self.app.push_screen(
-            ContextScreen(self.app.sub_names, groups,
-                          self.app.subscription_filter[0] if len(self.app.subscription_filter) == 1 else "",
-                          self.resource_group_choice),
+            ContextScreen(subscriptions, resource_groups, selected_subscription, selected_resource_group),
             self._context_selected,
         )
 

@@ -76,7 +76,7 @@ class ContextScreen(ModalScreen[tuple[str, str] | None]):
     def __init__(
         self,
         subscriptions: dict[str, str],
-        resource_groups: list[str],
+        resource_groups: dict[str, list[str]],
         selected_subscription: str = "",
         selected_resource_group: str = "",
     ) -> None:
@@ -90,8 +90,7 @@ class ContextScreen(ModalScreen[tuple[str, str] | None]):
         sub_options = [("All subscriptions", "")]
         sub_options.extend((f"{name} ({sub_id})", sub_id)
                            for sub_id, name in sorted(self.subscriptions.items(), key=lambda x: x[1].lower()))
-        rg_options = [("All resource groups", "")]
-        rg_options.extend((rg, rg) for rg in self.resource_groups)
+        rg_options = self._resource_group_options(self.selected_subscription)
         with Vertical(id="dialog"):
             yield Static(Text("Azure context", style=f"bold {C_LABEL}"))
             yield Label("Subscription")
@@ -101,6 +100,21 @@ class ContextScreen(ModalScreen[tuple[str, str] | None]):
             with Horizontal():
                 yield Button("Apply", variant="primary", id="context-apply")
                 yield Button("Cancel", id="context-cancel")
+
+    def _resource_group_options(self, subscription: str) -> list[tuple[str, str]]:
+        groups = self.resource_groups.get(subscription, []) if subscription else sorted(
+            {group for values in self.resource_groups.values() for group in values}
+        )
+        return [("All resource groups", "")] + [(group, group) for group in groups]
+
+    @on(Select.Changed, "#context-subscription")
+    def subscription_changed(self, event: Select.Changed) -> None:
+        resource_groups = self.query_one("#context-resource-group", Select)
+        current = str(resource_groups.value or "")
+        options = self._resource_group_options(str(event.value or ""))
+        resource_groups.set_options(options)
+        if current in {value for _, value in options}:
+            resource_groups.value = current
 
     @on(Button.Pressed, "#context-apply")
     def apply(self) -> None:

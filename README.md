@@ -101,6 +101,38 @@ acapilot/
 
 ## 3. Quick start
 
+### Run locally from a clone
+
+This is the normal developer workflow when you are working on acapilot itself:
+
+```powershell
+# Windows PowerShell
+git clone https://github.com/andetejas/acapilot.git
+cd acapilot
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+python -m acapilot --mock       # safe offline UI demo
+python -m pytest -q             # run the test suite
+acapilot --login                # sign in through Azure CLI
+acapilot                       # start the real Azure TUI
+```
+
+On macOS, Linux, WSL, or Git Bash, replace the environment setup with:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m acapilot --mock
+```
+
+The local editable install means Python uses your checked-out source immediately;
+you do not need to rebuild the Windows executable while developing. Press `?`
+inside the TUI for the complete key reference. On the apps screen, `g` selects
+the Azure subscription and resource group, `L` starts login, and `K` logs out.
+
 ### Install
 
 ```bash

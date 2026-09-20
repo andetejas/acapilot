@@ -148,6 +148,25 @@ class Acapilot(App):
         if self.auth_action("logout") and not self.mock:
             self.exit()
 
+    @work(thread=True, exclusive=True, group="context-picker", exit_on_error=False)
+    def open_context_picker(self, selected_subscription: str, selected_resource_group: str, callback) -> None:
+        """Refresh Azure scope metadata before opening the context picker."""
+        try:
+            subscriptions = self.az.subscriptions(max_age=0.0)
+            names = {
+                item["subscriptionId"]: item.get("displayName", item["subscriptionId"])
+                for item in subscriptions
+            }
+            groups = {
+                item["subscriptionId"]: self.az.resource_groups(item["subscriptionId"])
+                for item in subscriptions
+            }
+        except Exception as exc:
+            self.call_from_thread(self.notify, f"Could not load Azure contexts: {exc}",
+                                  severity="error", timeout=12)
+            return
+        self.call_from_thread(callback, names, groups, selected_subscription, selected_resource_group)
+
     # ---- clipboard
     def copy_to_clipboard(self, text: str) -> None:
         super().copy_to_clipboard(text)  # OSC 52: works in Windows Terminal and most modern terminals
