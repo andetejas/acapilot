@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Keep release notes focused on user-visible changes instead of pull-request links.
+- Document the local developer workflow and the TUI subscription/resource-group context picker.
+
+## 0.9.6
+
+- Added a TUI context picker that refreshes subscriptions and resource groups from Azure.
+- Added subscription-aware resource-group selection.
+- Added a clear local clone, virtual-environment, mock-mode, test, login, and startup guide.
+- Published the Windows executable and NuGet package from the merged `main` commit.
+
 ## 0.9.0 — First packaged release
 - Installable Python package with `pipx` and a self-contained Windows executable
 - NuGet package and GitHub Release workflow for Windows developers
