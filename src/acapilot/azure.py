@@ -186,7 +186,10 @@ class AzureClient:
                         return lines, close, label
                     except AzureError as exc:
                         errors.append(f"{label}: {exc}")
-                        status(f"{label} failed: {exc}")
+                        if "TLS certificate verification failed" not in str(exc):
+                            status(f"{label} failed: {exc}")
+                if any("TLS certificate verification failed" in error for error in errors):
+                    status("REST log endpoints rejected by local TLS trust; using az CLI fallback…")
             except AzureError as exc:
                 errors.append(f"auth token: {exc}")
                 status(f"could not get log stream token: {exc}")
@@ -233,6 +236,10 @@ class AzureClient:
         try:
             resp = requests.get(clean, headers={"Authorization": "Bearer " + token}, params=params,
                                 stream=True, timeout=(15, 60))
+        except requests.exceptions.SSLError as exc:
+            raise AzureError(
+                "TLS certificate verification failed; REST endpoint skipped"
+            ) from exc
         except requests.RequestException as exc:
             raise AzureError(f"network error at {parts.netloc}: {exc}") from exc
         if resp.status_code >= 400:

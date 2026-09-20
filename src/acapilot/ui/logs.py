@@ -22,12 +22,13 @@ from .chrome import Crumbs, K9sScreen
 
 class LogScreen(K9sScreen):
     AUTO_FOCUS = "#log"
-    HINTS = (("drag+ctrl-c", "Copy selection"), ("y", "Copy all"), ("s", "Save file"),
+    HINTS = (("drag+ctrl-c", "Copy selection"), ("y", "Copy all"), ("m", "Mark"),
              ("e", "Errors only"), ("w", "Wrap"), ("f", "Follow"), ("c", "Clear"), ("esc", "Back"))
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Back"),
         Binding("e", "errors_only", "Errors only"),
         Binding("y", "copy_all", "Copy all"),
+        Binding("m", "mark", "Mark"),
         Binding("s", "save", "Save to file"),
         Binding("w", "wrap", "Wrap"),
         Binding("f", "follow", "Follow"),
@@ -226,3 +227,8 @@ class LogScreen(K9sScreen):
         self.n_err = self.n_warn = 0
         self._rerender()
         self._update_crumbs()
+
+    def action_mark(self) -> None:
+        """Insert a visual separator while following a busy stream."""
+        marker = Text(f"{'─' * 24} MARK {datetime.now():%H:%M:%S} {'─' * 24}", style="dim")
+        self._write(marker, "marker")
