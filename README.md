@@ -5,7 +5,7 @@ across subscriptions, resource groups, and environments; inspect revisions and
 replicas; stream logs; describe configuration; and open a shell without
 switching to the Azure portal.
 
-[![CI](https://github.com/andetejas/acapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/ci.yml)
+[![Release](https://github.com/andetejas/acapilot/actions/workflows/release.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/andetejas/acapilot)](https://github.com/andetejas/acapilot/releases/latest)
 
 ## Requirements
@@ -215,7 +215,6 @@ Supporting files:
 - `pyproject.toml` — package metadata, dependencies, test and lint settings.
 - `entry_point.py` and `acapilot.spec` — PyInstaller executable build.
 - `scripts/package-nuget.ps1` and `acapilot.nuspec` — NuGet packaging.
-- `.github/workflows/ci.yml` — matrix tests and lint.
 - `.github/workflows/release.yml` — Windows executable and NuGet release.
 - `.github/workflows/version-on-main.yml` — patch version, tag, and release dispatch.
 - `tests/` — unit tests and Textual mock-data smoke tests.
