@@ -34,7 +34,7 @@ class HelpScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="help"):
-            yield Static(Text("acapilot help", style=f"bold {C_LABEL}"))
+            yield Static(Text("ACAPILOT help", style=f"bold {C_LABEL}"))
             with VerticalScroll():
                 yield Static(self._body())
             yield Static(Text("esc / q to close", style="dim"))
