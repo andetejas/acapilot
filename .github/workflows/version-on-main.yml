@@ -61,3 +61,4 @@ jobs:
           git tag -a $tag -m "Release $tag"
           git push origin HEAD:main
           git push origin $tag
+          gh workflow run release.yml --ref $tag
