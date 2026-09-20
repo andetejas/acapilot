@@ -1,0 +1,63 @@
+name: Version and release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-main
+  cancel-in-progress: false
+
+jobs:
+  version:
+    # The release commit is tagged and pushed by this job. Do not run it again
+    # for that bot-authored commit.
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Bump patch version and create tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin main --quiet
+          git rebase origin/main
+
+          $path = 'src/acapilot/__init__.py'
+          $text = Get-Content -Raw $path
+          $match = [regex]::Match($text, '__version__\s*=\s*"(?<version>\d+\.\d+\.\d+)"')
+          if (-not $match.Success) {
+            throw "Could not find a semantic version in $path."
+          }
+
+          $current = [version]$match.Groups['version'].Value
+          $next = [version]::new($current.Major, $current.Minor, $current.Build + 1)
+          $nextText = $next.ToString()
+          $tag = "v$nextText"
+          $existingTag = git ls-remote --tags origin "refs/tags/$tag"
+          if ($LASTEXITCODE -eq 0 -and $existingTag) {
+            throw "Tag $tag already exists; refusing to overwrite an existing release."
+          }
+          $updated = $text.Substring(0, $match.Groups['version'].Index) +
+            $nextText +
+            $text.Substring($match.Groups['version'].Index + $match.Groups['version'].Length)
+          Set-Content -Path $path -Value $updated -NoNewline
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add $path
+          git commit -m "chore: release v$nextText [skip ci]"
+          git tag -a $tag -m "Release $tag"
+          git push origin HEAD:main
+          git push origin $tag

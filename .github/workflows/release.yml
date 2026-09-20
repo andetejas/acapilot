@@ -35,7 +35,15 @@ jobs:
 
       - name: Smoke test executable
         shell: pwsh
-        run: .\dist\acapilot.exe --version
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          $expected = $env:RELEASE_VERSION.TrimStart('v')
+          $actual = (& .\dist\acapilot.exe --version).Trim()
+          if ($actual -notmatch [regex]::Escape($expected)) {
+            throw "Executable version '$actual' does not match release version '$expected'."
+          }
+          Write-Host $actual
 
       - name: Install NuGet
         uses: NuGet/setup-nuget@v2
