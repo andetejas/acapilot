@@ -44,7 +44,7 @@ def test_aca_stream_wrapper_is_unwrapped():
     raw = json.dumps({"TimeStamp": "2026-01-01T00:00:00Z", "Log": "ERROR db down"})
     text, level = LogStyler().style(raw)
     assert level == "error"
-    assert text.plain.startswith("2026-01-01T00:00:00Z")
+    assert text.plain.startswith("2026-01-01 00:00:00")
     assert "TimeStamp" not in text.plain
 
 
@@ -56,3 +56,15 @@ def test_ansi_escapes_are_stripped():
 def test_tabs_expand_so_columns_line_up():
     text, _ = LogStyler().style("\tat com.x.Foo")
     assert "\t" not in text.plain
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected"),
+    [
+        ("2026-09-20T08:01:45.1754858+00:00", "2026-09-20 08:01:45"),
+        ("2026-09-20T08:01:45Z", "2026-09-20 08:01:45"),
+    ],
+)
+def test_timestamps_are_compact(timestamp, expected):
+    text, _ = LogStyler().style(json.dumps({"TimeStamp": timestamp, "Log": "INFO ready"}))
+    assert text.plain == f"{expected} INFO ready"

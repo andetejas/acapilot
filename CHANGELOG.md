@@ -4,6 +4,8 @@
 
 - Keep release notes focused on user-visible changes instead of pull-request links.
 - Document the local developer workflow and the TUI subscription/resource-group context picker.
+- Normalize Azure log timestamps to `YYYY-MM-DD HH:MM:SS` and add `m` markers for long-running tails.
+- Keep TLS certificate verification enabled while showing a concise fallback message when REST log endpoints are rejected.
 
 ## 0.9.6
 

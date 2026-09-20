@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 
 from rich.highlighter import Highlighter
 from rich.text import Text
@@ -41,6 +42,20 @@ _JSON_LEVEL_KEYS = ("level", "lvl", "severity", "loglevel", "levelname", "@l", "
 
 
 LEVEL_STYLE = {"error": "red", "warn": "yellow"}
+
+
+def format_timestamp(value: str) -> str:
+    """Render stream timestamps in a compact, consistent local-log format."""
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    try:
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        return parsed.strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        match = re.match(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)", value)
+        return f"{match.group(1)} {match.group(2)}" if match else value
 
 
 def _level_name(value) -> str:
@@ -87,7 +102,7 @@ class LogStyler:
 
         text = Text()
         if ts:
-            text.append(ts + " ", style="dim")
+            text.append(format_timestamp(ts) + " ", style="dim")
         colour = LEVEL_STYLE.get(level, "")
         body = Text(msg.replace("\t", "    "), style=colour)
         if span and "\t" in msg[: span[0]]:
