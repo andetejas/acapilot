@@ -101,6 +101,9 @@ def test_logs_are_coloured_and_copyable():
             assert isinstance(screen, LogScreen)
             assert screen.query_one("#log", Log).line_count > 0
             assert screen.n_err > 0, "the mock stream contains errors"
+            theme = app.get_theme("k9s")
+            assert theme.variables["screen-selection-foreground"] == "#ffffff"
+            assert theme.variables["screen-selection-background"] == "#264f78"
             await pilot.press("y")
             await pilot.pause(0.3)
             assert app._clipboard

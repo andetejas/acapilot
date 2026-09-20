@@ -77,7 +77,13 @@ class Acapilot(App):
         self.register_theme(Theme(
             name="k9s", dark=True, primary=C_BORDER, secondary=C_SCOPE, accent=C_LABEL,
             success=C_OK, warning=C_LABEL, error=C_ALERT,
-            background="#000000", surface="#0d1117", panel="#161b22", foreground=C_VALUE))
+            background="#000000", surface="#0d1117", panel="#161b22", foreground=C_VALUE,
+            variables={
+                # Keep Textual's mouse selection readable in dark terminals. The
+                # default foreground is transparent, which hides selected logs.
+                "screen-selection-background": "#264f78",
+                "screen-selection-foreground": "#ffffff",
+            }))
         self.theme = "k9s"
         self.push_screen(AppsScreen(self.initial_env))
         self.load_context()
