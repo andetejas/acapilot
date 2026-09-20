@@ -101,6 +101,21 @@ acapilot/
 
 ## 3. Quick start
 
+### Use acapilot in five steps
+
+1. **Install Azure CLI** and confirm that `az --version` works.
+2. **Install acapilot** with `pipx`, or install the Windows executable from the
+   [latest release](https://github.com/andetejas/acapilot/releases/latest).
+3. **Sign in** with `acapilot --login` or `az login`.
+4. **Start the app** with `acapilot`.
+5. **Choose your scope**: press `g` to select a subscription and resource group,
+   then use `e` or `1`–`9` to filter environments.
+
+The app uses the Azure CLI session already stored by `az`; it does not save your
+password, tenant secret, or access token. If a cached session is found, the TUI
+shows the signed-in user. Press `L` to sign in again or `K` to log out and close
+the app.
+
 ### Run locally from a clone
 
 This is the normal developer workflow when you are working on acapilot itself:
@@ -167,24 +182,31 @@ release pipeline rather than ask developers to install Python dependencies.
 
 No install needed to try it: `python -m acapilot --mock` from a clone works too.
 
-### Windows release package
+### Install the current Windows release
 
 Version tags publish a self-contained Windows executable and NuGet package to the
 GitHub Release. NuGet is useful for internal artifact distribution; it does not
 automatically add the command to `PATH` like Chocolatey does.
 
-```powershell
-# Download acapilot.0.9.0.nupkg from the v0.9.0 GitHub Release, then:
-nuget install .\acapilot.0.9.0.nupkg -OutputDirectory .
-& .\acapilot.0.9.0\tools\acapilot.exe --version
-```
-
-The first release is created by pushing a version tag:
+Download `acapilot.exe` from the [latest GitHub Release](https://github.com/andetejas/acapilot/releases/latest),
+put it in a directory on `PATH`, and run it from **Windows Terminal**:
 
 ```powershell
-git tag v0.9.0
-git push origin v0.9.0
+acapilot --login
+acapilot
 ```
+
+To install the NuGet artifact instead, download the versioned `.nupkg` asset
+from the release and unpack it:
+
+```powershell
+nuget install .\acapilot.0.9.6.nupkg -OutputDirectory .
+& .\acapilot.0.9.6\tools\acapilot.exe --version
+```
+
+The executable may show a Windows SmartScreen “Unknown publisher” warning until
+it is signed with an organization certificate. Verify that it came from this
+repository's release before choosing **More info → Run anyway**.
 
 ### SmartScreen warning
 
