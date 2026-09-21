@@ -34,6 +34,15 @@ def test_retries_throttling_then_succeeds(monkeypatch):
     assert az.calls == 2 and az.throttled == 1
 
 
+def test_retry_after_milliseconds_is_honored(monkeypatch):
+    waits = []
+    monkeypatch.setattr("acapilot.azure.time.sleep", waits.append)
+    az = client([FakeResponse(429, headers={"x-ms-retry-after-ms": "1500"}),
+                 FakeResponse(200, {"ok": True})])
+    assert az._call("GET", "https://arm/x").json() == {"ok": True}
+    assert waits and 1.5 <= waits[0] <= 1.76
+
+
 def test_auth_returns_bearer_token():
     az = AzureClient.__new__(AzureClient)
     az._lock = threading.Lock()

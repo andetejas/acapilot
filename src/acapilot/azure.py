@@ -4,10 +4,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
 import shutil
 import subprocess
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import requests
@@ -43,6 +45,9 @@ class AzureClient:
         self._lock = threading.Lock()
         self._subscriptions_lock = threading.Lock()
         self._subscriptions_cache: tuple[float, list[dict]] | None = None
+        self._request_gate = threading.BoundedSemaphore(4)
+        self._cooldown_lock = threading.Lock()
+        self._throttle_until = 0.0
         self._http = requests.Session()
         if ca_bundle:
             self._http.verify = ca_bundle
@@ -60,31 +65,72 @@ class AzureClient:
 
     RETRY_CODES = (429, 500, 502, 503, 504)
 
-    def _call(self, method: str, url: str, retries: int = 2, **kw):
-        """One ARM call, retrying throttling (429) and transient 5xx with backoff."""
-        kw.setdefault("timeout", (8, 20))    # fail fast instead of hanging the screen
+    def _retry_after(self, response, attempt: int) -> float:
+        """Return a bounded server-directed delay, with jitter to avoid retry herds."""
+        retry_ms = response.headers.get("x-ms-retry-after-ms")
+        raw = response.headers.get("Retry-After") or retry_ms
+        wait = 0.0
+        if raw:
+            try:
+                wait = float(raw) / (1000 if retry_ms and raw == retry_ms else 1)
+            except ValueError:
+                try:
+                    wait = max(0.0, parsedate_to_datetime(raw).timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    wait = 0.0
+        if not wait:
+            wait = min(2 ** attempt, 20)
+        return min(wait, 60.0) + random.uniform(0.0, 0.25)
+
+    def _ensure_throttle_state(self) -> None:
+        if not hasattr(self, "_request_gate"):
+            self._request_gate = threading.BoundedSemaphore(4)
+        if not hasattr(self, "_cooldown_lock"):
+            self._cooldown_lock = threading.Lock()
+        if not hasattr(self, "_throttle_until"):
+            self._throttle_until = 0.0
+
+    def _throttle_pause(self) -> None:
+        self._ensure_throttle_state()
+        with self._cooldown_lock:
+            wait = max(0.0, self._throttle_until - time.monotonic())
+        if wait:
+            time.sleep(min(wait, 60.0))
+
+    def _call(self, method: str, url: str, retries: int = 3, **kw):
+        """Call ARM with bounded concurrency and coordinated throttling backoff."""
+        kw.setdefault("timeout", (8, 20))
+        self._ensure_throttle_state()
         last: Exception | None = None
         for attempt in range(retries + 1):
-            self.calls += 1
-            started = time.time()
-            try:
-                resp = self._http.request(method, url, headers=self._auth(), **kw)
-            except requests.RequestException as exc:
-                log_call(method, url, "network-error", time.time() - started)
-                last = AzureError(f"Network error: {exc}")
-            else:
-                log_call(method, url, resp.status_code, time.time() - started,
-                         resp.headers.get("x-ms-request-id", ""))
-                if resp.status_code in self.RETRY_CODES and attempt < retries:
-                    if resp.status_code == 429:
-                        self.throttled += 1
-                    wait = resp.headers.get("Retry-After")
-                    time.sleep(min(float(wait) if wait and wait.isdigit() else 2 ** attempt, 20))
-                    continue
-                if resp.status_code >= 400:
-                    raise AzureError(_error_text(resp))
-                return resp
-            time.sleep(min(2 ** attempt, 8))
+            self._throttle_pause()
+            with self._request_gate:
+                self._throttle_pause()
+                self.calls += 1
+                started = time.time()
+                try:
+                    resp = self._http.request(method, url, headers=self._auth(), **kw)
+                except requests.RequestException as exc:
+                    log_call(method, url, "network-error", time.time() - started)
+                    last = AzureError(f"Network error: {exc}")
+                else:
+                    log_call(method, url, resp.status_code, time.time() - started,
+                             resp.headers.get("x-ms-request-id", ""))
+                    if resp.status_code in self.RETRY_CODES and attempt < retries:
+                        if resp.status_code == 429:
+                            self.throttled += 1
+                            delay = self._retry_after(resp, attempt)
+                            with self._cooldown_lock:
+                                self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
+                        else:
+                            delay = min(2 ** attempt, 8) + random.uniform(0.0, 0.25)
+                        time.sleep(delay)
+                        continue
+                    if resp.status_code >= 400:
+                        raise AzureError(_error_text(resp))
+                    return resp
+            if attempt < retries:
+                time.sleep(min(2 ** attempt, 8) + random.uniform(0.0, 0.25))
         raise last or AzureError("request failed")
 
     def _list(self, path: str, api: str = API) -> list:
