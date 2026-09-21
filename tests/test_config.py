@@ -31,6 +31,11 @@ def test_file_values_are_read(tmp_path):
     assert cfg.theme["label"] == "#ff0000"
 
 
+def test_ca_bundle_is_read(tmp_path):
+    cfg = config_mod.load(write(tmp_path, 'ca_bundle = "C:/certs/company-ca.pem"\n'))
+    assert cfg.ca_bundle == "C:/certs/company-ca.pem"
+
+
 def test_command_line_wins_over_file(tmp_path):
     path = write(tmp_path, 'env = "qa"\nrefresh = 90\n')
     args = build_parser().parse_args(["--config", path, "-e", "dev", "--refresh", "15"])

@@ -39,6 +39,7 @@ class Config:
     shell: str = "sh"
     exec_mode: str = "auto"
     logs: str = "auto"
+    ca_bundle: str = ""
     read_only: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ONLY))
     show_secrets: bool = True
     theme: dict = field(default_factory=dict)
@@ -79,6 +80,7 @@ def load(path: str | None = None) -> Config:
     cfg.shell = str(data.get("shell", cfg.shell))
     cfg.exec_mode = str(data.get("exec", cfg.exec_mode))
     cfg.logs = str(data.get("logs", cfg.logs))
+    cfg.ca_bundle = str(data.get("ca_bundle", cfg.ca_bundle))
     if "read_only" in data:
         cfg.read_only = [str(x) for x in data["read_only"]]
     cfg.show_secrets = bool(data.get("show_secrets", cfg.show_secrets))
@@ -93,6 +95,9 @@ parallel = 8
 shell = "sh"
 exec = "auto"            # auto | window | inline
 logs = "auto"            # auto | rest | az
+# Optional PEM file for enterprise proxy/private CA certificates.
+# Prefer REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE when sharing this trust setting.
+ca_bundle = ""
 read_only = ["*prd*", "*prod*"]
 show_secrets = true
 

@@ -2,10 +2,25 @@
 
 ## Unreleased
 
-- Keep release notes focused on user-visible changes instead of pull-request links.
-- Document the local developer workflow and the TUI subscription/resource-group context picker.
-- Normalize Azure log timestamps to `YYYY-MM-DD HH:MM:SS` and add `m` markers for long-running tails.
-- Keep TLS certificate verification enabled while showing a concise fallback message when REST log endpoints are rejected.
+- Add a documented release checklist for keeping README and changelog content aligned.
+- Add optional enterprise/private CA bundle support without disabling TLS verification.
+- Add a Chocolatey install/uninstall path that cleans the real executable directory and machine PATH.
+
+## 0.9.10
+
+- Fixed the README workflow badge and removed references to nonexistent workflow paths.
+- Published the Windows executable and NuGet package from the merged `main` commit.
+
+## 0.9.9
+
+- Fixed dark-terminal log selection by using readable high-contrast selection colors.
+
+## 0.9.8
+
+- Simplified the production README with current install, authentication, context switching, log, and architecture guidance.
+- Normalized Azure log timestamps to `YYYY-MM-DD HH:MM:SS`.
+- Added `m` markers for long-running log tails.
+- Kept TLS verification enabled and added a concise Azure CLI fallback when REST log endpoints are rejected.
 
 ## 0.9.6
 

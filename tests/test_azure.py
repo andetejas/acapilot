@@ -74,6 +74,11 @@ def test_error_text_uses_azure_message():
     assert "NotFound" in _error_text(resp) and "no such app" in _error_text(resp)
 
 
+def test_ca_bundle_is_applied_to_http_session():
+    az = AzureClient("C:/certs/company.pem")
+    assert az._http.verify.endswith("company.pem")
+
+
 def test_identity_reads_the_token_claims():
     claims = base64.urlsafe_b64encode(json.dumps({"upn": "me@example.com"}).encode()).decode().rstrip("=")
     az = AzureClient.__new__(AzureClient)

@@ -5,6 +5,7 @@ across subscriptions, resource groups, and environments; inspect revisions and
 replicas; stream logs; describe configuration; and open a shell without
 switching to the Azure portal.
 
+[![CI](https://github.com/andetejas/acapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/ci.yml)
 [![Release](https://github.com/andetejas/acapilot/actions/workflows/release.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/andetejas/acapilot)](https://github.com/andetejas/acapilot/releases/latest)
 
@@ -40,6 +41,20 @@ switching to the Azure portal.
 The executable may trigger a SmartScreen “Unknown publisher” warning until it
 has an organization code signature. Verify the download came from this
 repository before choosing **More info → Run anyway**.
+
+### Chocolatey package
+
+The release `.nupkg` is also structured as a Chocolatey package. Install it
+from an internal Chocolatey source or a local package directory:
+
+```powershell
+choco install acapilot --source="C:\path\to\packages" -y
+```
+
+The package copies the executable to `C:\ProgramData\acapilot`, adds that
+directory to the machine `PATH`, and disables Chocolatey’s unsigned shim.
+Uninstalling removes the executable and the PATH entry; it does not remove
+Azure CLI credentials or `~\.acapilot\config.toml`.
 
 ## Run locally from a clone
 
@@ -159,6 +174,31 @@ is attempted first; if Azure or the local certificate trust chain rejects it,
 acapilot keeps TLS verification enabled and falls back to
 `az containerapp logs show`.
 
+### Enterprise certificate / proxy setup
+
+Do not disable certificate verification. If your corporate proxy or private
+Azure network uses an internal CA, export its PEM certificate bundle and point
+acapilot at it:
+
+```powershell
+$env:ACAPILOT_CA_BUNDLE = "C:\certs\company-ca.pem"
+acapilot
+```
+
+The equivalent command-line and config-file settings are:
+
+```powershell
+acapilot --ca-bundle "C:\certs\company-ca.pem"
+```
+
+```toml
+ca_bundle = "C:\\certs\\company-ca.pem"
+```
+
+`REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` are also honored by the underlying
+HTTP client. If no trusted bundle is configured, acapilot reports the TLS
+failure and safely falls back to the Azure CLI log stream.
+
 ## Command-line options
 
 ```text
@@ -168,6 +208,7 @@ acapilot [options]
       --refresh SECONDS       Refresh interval, minimum 10
       --parallel N            Concurrent revision calls, maximum 32
       --logs auto|rest|az     Select log source
+      --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
       --exec auto|window|inline
       --shell COMMAND         Shell command for container exec
       --read-only             Block restarts, shells, and secret values
@@ -186,9 +227,9 @@ acapilot --write-config
 ```
 
 The file supports `env`, `subscriptions`, `refresh`, `parallel`, `logs`,
-`exec`, `shell`, `read_only`, `show_secrets`, and `theme`. Command-line options
-override file values. Production-like environments (`prd`, `prod`, and
-`production`) are read-only by default.
+`ca_bundle`, `exec`, `shell`, `read_only`, `show_secrets`, and `theme`.
+Command-line options override file values. Production-like environments
+(`prd`, `prod`, and `production`) are read-only by default.
 
 ## Architecture
 
@@ -215,6 +256,8 @@ Supporting files:
 - `pyproject.toml` — package metadata, dependencies, test and lint settings.
 - `entry_point.py` and `acapilot.spec` — PyInstaller executable build.
 - `scripts/package-nuget.ps1` and `acapilot.nuspec` — NuGet packaging.
+- `chocolateyinstall.ps1` and `chocolateyuninstall.ps1` — Chocolatey install and cleanup.
+- `.github/workflows/ci.yml` — matrix tests and lint.
 - `.github/workflows/release.yml` — Windows executable and NuGet release.
 - `.github/workflows/version-on-main.yml` — patch version, tag, and release dispatch.
 - `tests/` — unit tests and Textual mock-data smoke tests.
@@ -246,6 +289,20 @@ Merges to `main` automatically:
 
 See [GitHub Releases](https://github.com/andetejas/acapilot/releases) for
 downloads and [CHANGELOG.md](CHANGELOG.md) for user-facing changes.
+
+### Release documentation checklist
+
+For every versioned release:
+
+- [ ] Add a user-visible entry under the matching version in `CHANGELOG.md`.
+- [ ] Keep `README.md` commands, shortcuts, package names, and artifact names
+      aligned with the current source and workflow.
+- [ ] Check every README workflow/path link against the repository.
+- [ ] Verify `acapilot --version` matches the tag.
+- [ ] Verify the release contains both `acapilot.exe` and
+      `acapilot.X.Y.Z.nupkg`.
+- [ ] Confirm the release notes link to the changelog and contain no PR-only
+      implementation summary.
 
 ## License
 
