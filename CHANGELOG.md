@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.19
+
 - New **Why is it failing?** screen (`w` in the apps list and app screen): a plain-language diagnosis from revisions, replica and container state, Azure system events and recent error output, with evidence and next steps for each finding. `l` opens the culprit's logs and `y` copies the report.
 - Secret values can no longer be revealed in read-only environments (production by default), matching the documented policy.
 - `--parallel` now controls how many Azure calls run at once (default 4, maximum 32); retries back off without holding a slot.
@@ -85,6 +87,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
