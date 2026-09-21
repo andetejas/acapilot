@@ -132,6 +132,7 @@ class AppsScreen(K9sScreen):
     def load(self) -> None:
         az = self.app.az
         call = self.app.call_from_thread
+        call(self.app._pet_react, "working", 60.0)
         call(self._set_status_message, "loading container apps…")
         try:
             if self.sub_ids is None:
@@ -142,6 +143,7 @@ class AppsScreen(K9sScreen):
                                 or s.get("displayName", "").lower() in wanted]
             rows = az.graph(APPS_QUERY, self.sub_ids) if self.sub_ids else []
         except Exception as exc:
+            call(self.app._pet_react, "error", 5.0)
             call(self.app.notify, f"Could not list apps: {exc}", severity="error", timeout=15)
             call(self._set_status_message, f"error: {exc}")
             return
@@ -153,6 +155,7 @@ class AppsScreen(K9sScreen):
                 old = previous[a.id]
                 a.status, a.replicas, a.revisions, a.error = old.status, old.replicas, old.revisions, old.error
         call(self._set_apps, apps)
+        call(self.app._pet_react, "success")
         call(self.fetch_statuses, True)
 
     def _set_apps(self, apps: list[AppInfo]) -> None:
@@ -399,6 +402,9 @@ class AppsScreen(K9sScreen):
             self.problems_only = True
         elif cmd in ("up", "ok"):
             self.problems_only = False
+        elif cmd in ("sub", "subscription"):
+            self.action_context()
+            return
         elif cmd.startswith(("sub ", "subscription ")):
             query = cmd.split(" ", 1)[1].strip()
             match = next((sub_id for sub_id, name in self.app.sub_names.items()

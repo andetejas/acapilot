@@ -167,3 +167,23 @@ def test_context_picker_and_auth_shortcuts_are_visible():
             await pilot.pause(0.2)
             assert app._notifications
     run(scenario)
+
+
+def test_sub_command_opens_keyboard_subscription_picker():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.5)
+            await pilot.press("colon")
+            await pilot.press(*list("sub"))
+            await pilot.press("enter")
+            await pilot.pause(0.8)
+            assert type(app.screen).__name__ == "ContextScreen"
+            select = app.screen.query_one("#context-subscription", Select)
+            assert select.has_focus
+            await pilot.press("enter", "down", "enter")
+            await pilot.pause(0.4)
+            assert type(app.screen).__name__ == "AppsScreen"
+            assert app.subscription_filter == ["0000-mock"]
+
+    run(scenario)

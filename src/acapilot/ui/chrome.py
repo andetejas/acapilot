@@ -7,8 +7,62 @@ from textual.containers import Horizontal
 from textual.screen import Screen
 from textual.widgets import Static
 
-from ..branding import C_ACTION, C_ALERT, C_BORDER, C_KEY, C_LABEL, C_SCOPE, C_VALUE, LOGO
+from ..branding import C_ACTION, C_ALERT, C_BORDER, C_KEY, C_LABEL, C_OK, C_SCOPE, C_VALUE, LOGO
 from ..util import clip
+
+
+class Pet(Static):
+    """Small, non-interactive status companion that stays out of the main workflow."""
+
+    DEFAULT_CSS = """
+    Pet {
+        dock: bottom;
+        width: 24;
+        height: 3;
+        margin-right: 1;
+        align: right bottom;
+        background: #000000;
+    }
+    """
+
+    _STATES = {
+        "idle": ([("o", "^"), ("o", "^"), ("-", "^")], C_KEY),
+        "working": ([("o", "~"), ("O", "-")], C_LABEL),
+        "success": ([("^", "w"), ("^", "♥")], C_OK),
+        "error": ([("x", "~"), ("x", "n")], C_ALERT),
+    }
+    _CAT = r""" /\_/\
+( {e}.{e} )
+ > {m} <"""
+
+    def on_mount(self) -> None:
+        self.state = "idle"
+        self._frame = 0
+        self._x = 0
+        self._direction = 1
+        self._return_timer = None
+        self.set_interval(0.25, self._tick)
+
+    def _tick(self) -> None:
+        frames, color = self._STATES[self.state]
+        eyes, mouth = frames[self._frame % len(frames)]
+        self._frame += 1
+        if self.state == "idle":
+            self._x += self._direction
+            if not 0 <= self._x <= 12:
+                self._direction *= -1
+        art = "\n".join(" " * self._x + line for line in self._CAT.format(
+            e=eyes, m=mouth).splitlines())
+        self.update(Text(art, style=color))
+
+    def react(self, state: str, hold: float = 3.0) -> None:
+        if state not in self._STATES:
+            return
+        self.state, self._frame = state, 0
+        if self._return_timer:
+            self._return_timer.stop()
+        if state != "idle":
+            self._return_timer = self.set_timer(hold, lambda: self.react("idle"))
 
 
 def render_info(rows: list[tuple[str, str, str]]) -> Text:
@@ -30,6 +84,36 @@ def render_hints(hints: tuple[tuple[str, str], ...]) -> Text:
             t.append(f"  {action:<15}", style=C_ACTION)
         t.append("\n")
     return t
+
+
+class AnimatedBranding(Static):
+    """One short startup flourish, then a stable identity for the rest of the session."""
+
+    def on_mount(self) -> None:
+        app = self.app
+        if getattr(app, "_branding_played", False):
+            self.update(render_logo(app.alert))
+            return
+        app._branding_played = True
+        self._frame = 0
+        self.set_interval(0.2, self._tick)
+        self.set_timer(1.6, self._finish)
+        self._tick()
+
+    def _tick(self) -> None:
+        self._frame += 1
+        if self._frame < 3:
+            self.update(Text("  ╭──────────────────────────────╮\n"
+                             f"  │ {'☁  ' if self._frame > 1 else '   '}A C A P I L O T"
+                             f"{'  ☁' if self._frame > 1 else '   '} │\n"
+                             "  │      ────────►  ◄────────     │\n"
+                             "  ╰──────────────────────────────╯",
+                             style=f"bold {C_LABEL}"))
+        else:
+            self.update(render_logo(self.app.alert))
+
+    def _finish(self) -> None:
+        self.update(render_logo(self.app.alert))
 
 
 def render_logo(alert: bool) -> Text:
@@ -58,7 +142,8 @@ class K9sScreen(Screen):
         with Horizontal(id="chrome"):
             yield Static(id="hdr-info")
             yield Static(id="hdr-keys")
-            yield Static(render_logo(False), id="hdr-logo")
+            yield AnimatedBranding(render_logo(False), id="hdr-logo")
+            yield Pet()
 
     def info_rows(self) -> list[tuple[str, str, str]]:
         return []

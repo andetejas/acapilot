@@ -73,8 +73,11 @@ class ConfirmScreen(ModalScreen[bool]):
 class ContextScreen(ModalScreen[str | None]):
     """Search and choose the subscription scope for the apps list."""
 
-    AUTO_FOCUS = "#subscription-search"
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    AUTO_FOCUS = "#context-subscription"
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("slash", "focus_search", "Search", show=False),
+    ]
 
     def __init__(
         self,
@@ -89,9 +92,10 @@ class ContextScreen(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield Static(Text("Subscriptions", style=f"bold {C_LABEL}"))
-            yield Input(placeholder="type to search subscriptions…", id="subscription-search")
+            yield Input(placeholder="type to search subscriptions… (press /)", id="subscription-search")
             yield Label("Subscription")
             yield Select(self._filtered_options(""), value=self.selected_subscription, id="context-subscription")
+            yield Label(Text("↑/↓ choose   enter apply   / search   esc cancel", style="dim"))
             with Horizontal():
                 yield Button("Apply", variant="primary", id="context-apply")
                 yield Button("Cancel", id="context-cancel")
@@ -118,9 +122,18 @@ class ContextScreen(ModalScreen[str | None]):
         subscription = self.query_one("#context-subscription", Select).value
         self.dismiss(str(subscription or ""))
 
+    @on(Select.Changed, "#context-subscription")
+    def selected(self, event: Select.Changed) -> None:
+        search = self.query_one("#subscription-search", Input)
+        if not search.has_focus and str(event.value or "") != self.selected_subscription:
+            self.dismiss(str(event.value or ""))
+
     @on(Button.Pressed, "#context-cancel")
     def cancel(self) -> None:
         self.dismiss(None)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+    def action_focus_search(self) -> None:
+        self.query_one("#subscription-search", Input).focus()
