@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix update checks for installs from a local package folder: `update_source` now accepts Windows folder and network paths (for example `C:\packages`), which were rejected before.
+- Pressing `U` with no update pending now says which source it checked and the newest version there, or why the check failed, instead of only "latest version".
+- The release workflow can push each new package to an internal Chocolatey/NuGet feed when `INTERNAL_FEED_URL` and `INTERNAL_FEED_API_KEY` secrets are set.
+
 ## 0.9.19
 
 - New **Why is it failing?** screen (`w` in the apps list and app screen): a plain-language diagnosis from revisions, replica and container state, Azure system events and recent error output, with evidence and next steps for each finding. `l` opens the culprit's logs and `y` copies the report.

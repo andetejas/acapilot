@@ -345,8 +345,27 @@ Settings, all optional:
 
 ```toml
 check_updates = true                # set false to turn the startup check off
-update_source = "internal-feed"     # Chocolatey source name or URL; empty uses your configured sources
+update_source = "internal-feed"     # Chocolatey source name, feed URL, or package folder
 ```
+
+**Installed from a package folder?** If you installed with
+`choco install acapilot --source="C:\path\to\packages"`, Chocolatey does not
+remember that folder, so acapilot cannot see new versions until you tell it
+where to look. Add the folder to `~\.acapilot\config.toml`:
+
+```toml
+update_source = "C:\\path\\to\\packages"
+```
+
+Then put each new release's `acapilot.X.Y.Z.nupkg` (from GitHub Releases)
+into that folder. Pressing `U` with no update pending tells you which source it
+checked and the newest version it found there, so you can see at once whether
+the new package is missing from the source.
+
+**Publishing to an internal feed automatically:** the release workflow pushes
+the `.nupkg` to your feed when the repository secrets `INTERNAL_FEED_URL`
+(the feed's NuGet push URL) and `INTERNAL_FEED_API_KEY` are set. Without them
+that step is skipped.
 
 `--no-update-check` and `--update-source` do the same from the command line.
 The check needs the `choco` command on `PATH` and does nothing without it.

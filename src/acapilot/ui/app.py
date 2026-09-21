@@ -132,19 +132,14 @@ class Acapilot(App):
         """Ask Chocolatey whether the internal feed has a newer acapilot. Silent unless the user asked."""
         say = lambda *a, **kw: self.call_from_thread(self.notify, *a, **kw)  # noqa: E731
         source = self.config.update_source
-        if not updates.valid_source(source):
-            if manual:
-                say(f"update_source '{source}' is not a valid Chocolatey source name or URL.",
-                    severity="error", timeout=10)
-            return
-        if not updates.choco_available():
-            if manual:
-                say("Chocolatey (choco) was not found, so the internal feed cannot be checked.",
-                    severity="warning", timeout=10)
-            return
+        where = updates.describe_source(source)
+        config_file = self.config.path or "~/.acapilot/config.toml"
         if manual:
-            say("Checking the internal feed for a new version…", timeout=4)
-        info = updates.check(__version__, source)
+            say(f"Checking {where} for a new version…", timeout=4)
+        result = updates.lookup(source)
+        info = None
+        if result.latest and updates.is_newer(result.latest, __version__):
+            info = updates.UpdateInfo(__version__, result.latest, updates.upgrade_command(source))
 
         def apply() -> None:
             self.update_info = info
@@ -153,8 +148,20 @@ class Acapilot(App):
             if info:
                 self.notify(f"acapilot {info.latest} is available (you have {info.current}). Press U to upgrade.",
                             timeout=15)
-            elif manual:
-                self.notify(f"You are on the latest version ({__version__}).", timeout=5)
+            elif not manual:
+                return
+            elif result.error:
+                self.notify(f"Could not check {where} for updates: {result.error}", severity="error", timeout=12)
+            elif not result.latest:
+                self.notify(f"No acapilot package was found in {where}.\n"
+                            f"Set update_source in {config_file} to your internal feed URL or package folder, "
+                            "for example  update_source = \"C:\\packages\\acapilot\"",
+                            severity="warning", timeout=20)
+            else:
+                self.notify(f"You are on the latest version ({__version__}). "
+                            f"Newest in {where}: {result.latest}.\n"
+                            "If a newer release exists on GitHub, its .nupkg has not been added to that source yet.",
+                            timeout=12)
         self.call_from_thread(apply)
 
     def upgrade(self) -> None:

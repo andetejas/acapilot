@@ -57,6 +57,24 @@ jobs:
           $version = $env:RELEASE_VERSION.TrimStart('v')
           .\scripts\package-nuget.ps1 -Version $version
 
+      - name: Publish to internal Chocolatey feed (optional)
+        # Set repository secrets INTERNAL_FEED_URL (the feed's NuGet push URL) and INTERNAL_FEED_API_KEY to
+        # enable. Without them this step only logs that it was skipped, so releases keep working.
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          INTERNAL_FEED_URL: ${{ secrets.INTERNAL_FEED_URL }}
+          INTERNAL_FEED_API_KEY: ${{ secrets.INTERNAL_FEED_API_KEY }}
+        run: |
+          if (-not $env:INTERNAL_FEED_URL) {
+            Write-Host "INTERNAL_FEED_URL is not set; skipping the internal feed push."
+            exit 0
+          }
+          $version = $env:RELEASE_VERSION.TrimStart('v')
+          $package = "artifacts\acapilot.$version.nupkg"
+          nuget push $package -Source $env:INTERNAL_FEED_URL -ApiKey $env:INTERNAL_FEED_API_KEY -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw "Pushing $package to the internal feed failed." }
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

@@ -19,8 +19,9 @@ PACKAGE = "acapilot"
 INSTALL_DIR_NAME = "acapilot"  # matches chocolateyinstall.ps1: %ProgramData%\acapilot
 CHECK_TIMEOUT = 45
 
-# Feed names and URLs only: letters, digits and the punctuation found in URLs. Nothing a shell could act on.
-_SAFE_SOURCE = re.compile(r"^[\w.:/@%+~=?&#-]+$")
+# Source names, feed URLs and Windows folder paths (C:\packages, \\server\share). No quotes, $, `, ;, |,
+# < or >, so nothing a shell could act on even inside the double quotes used for paths with spaces.
+_SAFE_SOURCE = re.compile(r"^[\w.:/\\@%+~=?&# -]+$")
 
 
 @dataclass
@@ -42,14 +43,25 @@ def is_newer(latest: str | None, current: str | None) -> bool:
 
 
 def valid_source(source: str) -> bool:
-    return not source or bool(_SAFE_SOURCE.match(source))
+    source = (source or "").strip()
+    return not source or (bool(_SAFE_SOURCE.match(source)) and not source.startswith("-"))
+
+
+def describe_source(source: str) -> str:
+    return f"'{source.strip()}'" if (source or "").strip() else "your configured Chocolatey sources"
+
+
+def _quoted(source: str) -> str:
+    source = source.strip()
+    return f'"{source}"' if any(ch in source for ch in " &#") else source
 
 
 def upgrade_command(source: str = "") -> str:
     """The command a person could run by hand, also shown in the confirmation dialog."""
     if not valid_source(source):
         raise ValueError(f"unsupported update source: {source!r}")
-    return f"choco upgrade {PACKAGE} -y" + (f" --source {source}" if source else "")
+    source = (source or "").strip()
+    return f"choco upgrade {PACKAGE} -y" + (f" --source {_quoted(source)}" if source else "")
 
 
 def _quiet_flags() -> dict:
@@ -58,23 +70,43 @@ def _quiet_flags() -> dict:
     return {}
 
 
-def latest_version(source: str = "", *, which=shutil.which, run=subprocess.run) -> str | None:
-    """Newest version of the package on the feed, or None if Chocolatey cannot answer."""
+@dataclass
+class Lookup:
+    latest: str | None = None   # newest version the source offers, None when it has no acapilot package
+    error: str = ""             # why the source could not be asked; empty on success
+
+
+def lookup(source: str = "", *, which=shutil.which, run=subprocess.run) -> Lookup:
+    """Ask Chocolatey for the newest acapilot on `source` (a feed name, URL or package folder)."""
+    source = (source or "").strip()
     choco = which("choco")
-    if not choco or not valid_source(source):
-        return None
+    if not choco:
+        return Lookup(error="Chocolatey (choco) was not found on PATH")
+    if not valid_source(source):
+        return Lookup(error=f"update_source {source!r} is not a valid Chocolatey source name, URL or folder")
     cmd = [choco, "search", PACKAGE, "--exact", "--limit-output"]
     if source:
         cmd += ["--source", source]
     try:
         result = run(cmd, capture_output=True, text=True, timeout=CHECK_TIMEOUT,
                      stdin=subprocess.DEVNULL, **_quiet_flags())
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Lookup(error=f"could not run choco: {exc}")
     if result.returncode:
-        return None
+        detail = next((x.strip() for x in f"{getattr(result, 'stderr', '') or ''}\n{result.stdout or ''}".splitlines()
+                       if x.strip()), f"exit code {result.returncode}")
+        return Lookup(error=f"choco search failed: {detail[:200]}")
+    return Lookup(latest=_best_version(result.stdout))
+
+
+def latest_version(source: str = "", *, which=shutil.which, run=subprocess.run) -> str | None:
+    """Newest version of the package on the feed, or None if Chocolatey cannot answer."""
+    return lookup(source, which=which, run=run).latest
+
+
+def _best_version(stdout: str | None) -> str | None:
     best: str | None = None
-    for line in (result.stdout or "").splitlines():
+    for line in (stdout or "").splitlines():
         name, _, version = line.strip().partition("|")
         if name.lower() == PACKAGE and parse_version(version):
             if best is None or parse_version(version) > parse_version(best):

@@ -60,7 +60,7 @@ def test_check_only_reports_newer_versions():
 
 def test_upgrade_command_rejects_shell_metacharacters():
     assert updates.upgrade_command() == "choco upgrade acapilot -y"
-    for bad in ("x; calc", "x && y", "a b", "$(whoami)", "'quoted'"):
+    for bad in ("x; calc", "x | y", "$(whoami)", "'quoted'", '"q"', "a`b", "-x", "<in", "out>"):
         with pytest.raises(ValueError):
             updates.upgrade_command(bad)
 
@@ -114,3 +114,44 @@ def test_header_shows_pending_update_and_u_key_is_wired():
             await pilot.pause(0.3)
             assert len(app._notifications) > before  # mock mode explains what would happen
     asyncio.run(scenario())
+
+
+def test_local_package_folders_are_valid_sources():
+    for path in (r"C:\packages", r"C:\path\to\packages", r"\\fileserver\choco\acapilot", r"D:\My Packages"):
+        assert updates.valid_source(path), path
+    assert updates.upgrade_command(r"C:\packages") == r"choco upgrade acapilot -y --source C:\packages"
+    assert updates.upgrade_command(r"D:\My Packages") == r'choco upgrade acapilot -y --source "D:\My Packages"'
+    assert updates.upgrade_command("https://feed/x?a=1&b=2").endswith('"https://feed/x?a=1&b=2"')
+    calls = []
+    got = updates.latest_version(r"C:\packages", which=lambda n: "choco",
+                                 run=fake_run("acapilot|0.9.19\n", calls=calls))
+    assert got == "0.9.19" and calls[0][-2:] == ["--source", r"C:\packages"]
+
+
+def test_lookup_explains_why_nothing_was_found():
+    choco = dict(which=lambda n: "choco")
+    assert "not found" in updates.lookup(which=lambda n: None).error
+    assert updates.lookup(run=fake_run(""), **choco) == updates.Lookup(latest=None, error="")
+    failed = updates.lookup("internal", run=lambda cmd, **kw: SimpleNamespace(
+        returncode=1, stdout="", stderr="Unable to load the service index for source https://feed"), **choco)
+    assert failed.latest is None and "service index" in failed.error
+    assert "not a valid" in updates.lookup("x; calc", **choco).error
+
+
+def test_manual_check_says_what_it_found(monkeypatch):
+    async def scenario(result, expect):
+        app = Acapilot(MockAzure(), "dev", [], 30, 8, "sh", False, "auto",
+                       config=Config(update_source=r"C:\packages", check_updates=False))
+        monkeypatch.setattr(updates, "lookup", lambda source: result)
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.0)
+            app.check_for_updates(manual=True)
+            await pilot.pause(0.5)
+            messages = " ".join(n.message for n in app._notifications)
+            assert expect in messages, messages
+            return app
+    asyncio.run(scenario(updates.Lookup(latest=None), "No acapilot package was found in 'C:\\packages'"))
+    asyncio.run(scenario(updates.Lookup(latest="0.0.1"), "Newest in 'C:\\packages': 0.0.1"))
+    asyncio.run(scenario(updates.Lookup(error="choco search failed: boom"), "Could not check"))
+    app = asyncio.run(scenario(updates.Lookup(latest="99.0.0"), "acapilot 99.0.0 is available"))
+    assert app.update_info.command == r"choco upgrade acapilot -y --source C:\packages"
