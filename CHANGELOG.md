@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.17
+
+- Automated release from merged main changes.
+
 ## 0.9.16
 
 - Automated release from merged main changes.
@@ -65,5 +69,6 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
