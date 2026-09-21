@@ -36,7 +36,7 @@ class AzureClient:
     MAX_PAGES = 1000
     MAX_ROWS = 100_000
 
-    def __init__(self) -> None:
+    def __init__(self, ca_bundle: str | None = None) -> None:
         from azure.identity import AzureCliCredential
         self._cred = AzureCliCredential(process_timeout=60)
         self._token = None
@@ -44,6 +44,8 @@ class AzureClient:
         self._subscriptions_lock = threading.Lock()
         self._subscriptions_cache: tuple[float, list[dict]] | None = None
         self._http = requests.Session()
+        if ca_bundle:
+            self._http.verify = ca_bundle
         self.calls = 0        # for the header, so you can see how hard we hit ARM
         self.throttled = 0
 
@@ -182,7 +184,9 @@ class AzureClient:
                 token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
                 for label, url, fmt in self._log_urls(app, revision, replica, container):
                     try:
-                        lines, close = self._open_rest_stream(url, token, container, tail, fmt)
+                        lines, close = self._open_rest_stream(
+                            self._http, url, token, container, tail, fmt
+                        )
                         return lines, close, label
                     except AzureError as exc:
                         errors.append(f"{label}: {exc}")
@@ -224,7 +228,7 @@ class AzureClient:
                                        f"/replicas/{replica}/logstream"), "json"
 
     @staticmethod
-    def _open_rest_stream(url: str, token: str, container: str, tail: int, fmt: str):
+    def _open_rest_stream(session, url: str, token: str, container: str, tail: int, fmt: str):
         parts = urlsplit(url)
         params = dict(parse_qsl(parts.query))
         params.setdefault("follow", "true")
@@ -234,8 +238,8 @@ class AzureClient:
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         where = f"{parts.netloc}{parts.path}"
         try:
-            resp = requests.get(clean, headers={"Authorization": "Bearer " + token}, params=params,
-                                stream=True, timeout=(15, 60))
+            resp = session.get(clean, headers={"Authorization": "Bearer " + token}, params=params,
+                               stream=True, timeout=(15, 60))
         except requests.exceptions.SSLError as exc:
             raise AzureError(
                 "TLS certificate verification failed; REST endpoint skipped"

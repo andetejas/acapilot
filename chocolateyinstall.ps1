@@ -2,17 +2,21 @@ $ErrorActionPreference = 'Stop'
 
 $toolsDir = "$(Split-Path -Parent $MyInvocation.MyCommand.Definition)"
 $exePath  = Join-Path $toolsDir 'acapilot.exe'
+$installDir = Join-Path $env:ProgramData 'acapilot'
+$targetPath = Join-Path $installDir 'acapilot.exe'
 
 if (-not (Test-Path $exePath)) {
     throw "acapilot.exe not found in $toolsDir — the package was built incorrectly."
 }
 
-# acapilot.exe is a self-contained PyInstaller binary shipped directly in
-# this package's tools\ folder (built + code-signed by the Azure Pipeline
-# before packaging). Chocolatey automatically discovers and shims any .exe
-# it finds in tools\, so no Install-BinFile / Install-ChocolateyPackage
-# call is needed here — see:
-# https://docs.chocolatey.org/en-us/create/create-packages/#3-any-application-files-to-include
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Copy-Item -LiteralPath $exePath -Destination $targetPath -Force
+
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$entries = @($machinePath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $installDir.TrimEnd('\') })
+if ($entries -notcontains $installDir) {
+    [Environment]::SetEnvironmentVariable('Path', (($entries + $installDir) -join ';'), 'Machine')
+}
 
 Write-Host ""
 Write-Host "ACA Pilot installed. Run 'acapilot' to start." -ForegroundColor Green

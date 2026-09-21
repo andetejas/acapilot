@@ -20,6 +20,11 @@ $output = Join-Path $root $OutputDirectory
 Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $tools, $output | Out-Null
 Copy-Item -LiteralPath $exe -Destination (Join-Path $tools 'acapilot.exe')
+New-Item -ItemType File -Force -Path (Join-Path $tools 'acapilot.exe.ignore') | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'chocolateyinstall.ps1') `
+    -Destination (Join-Path $tools 'chocolateyInstall.ps1')
+Copy-Item -LiteralPath (Join-Path $root 'chocolateyuninstall.ps1') `
+    -Destination (Join-Path $tools 'chocolateyUninstall.ps1')
 
 [xml]$spec = Get-Content -Raw (Join-Path $root 'acapilot.nuspec')
 $spec.package.metadata.version = $Version
