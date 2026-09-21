@@ -1,7 +1,7 @@
 """End-to-end smoke tests driving the real UI against mock Azure data."""
 import asyncio
 
-from textual.widgets import DataTable, Log, TabbedContent
+from textual.widgets import DataTable, Log, Select, TabbedContent
 
 from acapilot.config import Config
 from acapilot.constants import PENDING
@@ -151,6 +151,12 @@ def test_context_picker_and_auth_shortcuts_are_visible():
             await pilot.pause(1.0)
             assert type(app.screen).__name__ == "ContextScreen"
             assert len(app.screen.subscriptions) == 2
+            await pilot.click("#subscription-search")
+            await pilot.press("0", "0", "0", "0")
+            await pilot.pause(0.2)
+            labels = [str(option[0]) for option in app.screen.query_one("#context-subscription", Select)._options]
+            assert any("0000-mock" in label for label in labels)
+            assert not any("0001-mock" in label for label in labels)
             await pilot.press("escape")
             await pilot.pause(0.2)
             assert type(app.screen).__name__ == "AppsScreen"

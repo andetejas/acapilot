@@ -120,7 +120,7 @@ class DescribeScreen(K9sScreen):
 
     def info_rows(self):
         a = self.target
-        return [("Context", self.app.context_for(a), ""),
+        return [("Subscription", self.app.context_for(a), ""),
                 ("Environment", a.env, f"bold {C_SCOPE}"),
                 ("App", a.name, ""),
                 ("Status", a.status, STYLE.get(a.status, "")),

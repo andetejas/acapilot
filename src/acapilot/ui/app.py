@@ -155,23 +155,19 @@ class Acapilot(App):
             self.exit()
 
     @work(thread=True, exclusive=True, group="context-picker", exit_on_error=False)
-    def open_context_picker(self, selected_subscription: str, selected_resource_group: str, callback) -> None:
-        """Refresh Azure scope metadata before opening the context picker."""
+    def open_context_picker(self, selected_subscription: str, callback) -> None:
+        """Refresh subscriptions before opening the subscription picker."""
         try:
             subscriptions = self.az.subscriptions(max_age=0.0)
             names = {
                 item["subscriptionId"]: item.get("displayName", item["subscriptionId"])
                 for item in subscriptions
             }
-            groups = {
-                item["subscriptionId"]: self.az.resource_groups(item["subscriptionId"])
-                for item in subscriptions
-            }
         except Exception as exc:
-            self.call_from_thread(self.notify, f"Could not load Azure contexts: {exc}",
+            self.call_from_thread(self.notify, f"Could not load subscriptions: {exc}",
                                   severity="error", timeout=12)
             return
-        self.call_from_thread(callback, names, groups, selected_subscription, selected_resource_group)
+        self.call_from_thread(callback, names, selected_subscription)
 
     # ---- clipboard
     def copy_to_clipboard(self, text: str) -> None:

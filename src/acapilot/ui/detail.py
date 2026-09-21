@@ -71,7 +71,7 @@ class AppScreen(K9sScreen):
 
     def info_rows(self):
         a = self.target
-        rows = [("Context", self.app.context_for(a), ""),
+        rows = [("Subscription", self.app.context_for(a), ""),
                 ("Environment", a.env, f"bold {C_SCOPE}"),
                 ("App", a.name, ""),
                 ("Status", a.status, STYLE.get(a.status, "")),

@@ -27,7 +27,7 @@ class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
     HINTS = (("enter", "Open"), ("d", "Describe"), ("l", "Logs"), ("x", "Shell tab"),
-             ("/", "Filter"), (":", "Command"), ("g", "Context"), ("e", "Environment"),
+             ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"), ("e", "Environment"),
              ("p", "Problems"), ("L", "Login"), ("K", "Logout"), ("r", "Refresh"), ("?", "Help"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
@@ -36,7 +36,7 @@ class AppsScreen(K9sScreen):
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("slash", "filter", "Filter"),
         Binding("e", "cycle_env", "Env"),
-        Binding("g", "context", "Context"),
+        Binding("g", "context", "Subscriptions"),
         Binding("L", "login", "Login", show=False),
         Binding("K", "logout", "Logout", show=False),
         Binding("p", "problems", "Problems"),
@@ -56,7 +56,6 @@ class AppsScreen(K9sScreen):
         self.by_id: dict[str, AppInfo] = {}
         self.envs: list[str] = []
         self.env_choice = ""
-        self.resource_group_choice = ""
         self.env_hint = env_filter.lower()
         self.query_text = ""
         self.problems_only = False
@@ -101,10 +100,8 @@ class AppsScreen(K9sScreen):
     def _status_targets(self) -> list[AppInfo]:
         """Apps whose revisions we actually need: the environment on screen."""
         if self.env_choice:
-            return [a for a in self.all_apps if a.env == self.env_choice
-                    and (not self.resource_group_choice or a.rg == self.resource_group_choice)]
-        return [a for a in self.all_apps
-                if not self.resource_group_choice or a.rg == self.resource_group_choice]
+            return [a for a in self.all_apps if a.env == self.env_choice]
+        return list(self.all_apps)
 
     @work(thread=True, exclusive=True, group="status", exit_on_error=False)
     def fetch_statuses(self, refresh_all: bool = False) -> None:
@@ -204,8 +201,6 @@ class AppsScreen(K9sScreen):
         for a in self.all_apps:
             if self.env_choice and a.env != self.env_choice:
                 continue
-            if self.resource_group_choice and a.rg != self.resource_group_choice:
-                continue
             if self.problems_only and a.status in OK_STATES:
                 continue
             if q and q not in f"{a.name} {a.env} {a.status}".lower():
@@ -230,8 +225,6 @@ class AppsScreen(K9sScreen):
         if keep and keep in table.rows:
             table.move_cursor(row=table.get_row_index(keep))
         scope = self.env_choice or "all"
-        if self.resource_group_choice:
-            scope += f" · rg:{self.resource_group_choice}"
         if self.problems_only:
             scope += " · problems"
         if self.query_text:
@@ -243,8 +236,6 @@ class AppsScreen(K9sScreen):
     def info_rows(self):
         shown = list(self._visible())
         scope = [a for a in self.all_apps if not self.env_choice or a.env == self.env_choice]
-        if self.resource_group_choice:
-            scope = [a for a in scope if a.rg == self.resource_group_choice]
         bad = [a for a in scope if a.status not in OK_STATES]
         replicas = sum(a.replicas or 0 for a in scope)
         selected = self.by_id.get(self._selected_id() or "")
@@ -253,10 +244,9 @@ class AppsScreen(K9sScreen):
         calls = getattr(self.app.az, "calls", 0)
         throttled = getattr(self.app.az, "throttled", 0)
         api = f"{calls} calls" + (f"  ·  {throttled} throttled" if throttled else "")
-        return [("Context", self.app.context_for(selected), ""),
+        return [("Subscription", self.app.context_for(selected), ""),
                 ("User", self.app.user_name, ""),
                 ("Subscription", self.app.context_name, f"bold {C_SCOPE}"),
-                ("Resource group", self.resource_group_choice or f"all ({len({a.rg for a in scope})})", ""),
                 ("Environment", self.env_choice or f"all ({len(self.envs)})", f"bold {C_SCOPE}"),
                 ("Apps", f"{len(shown)} shown / {len(self.all_apps)} total"
                          + (f"  ·  {len(pending)} not checked" if pending else ""), ""),
@@ -347,36 +337,27 @@ class AppsScreen(K9sScreen):
         self.app.push_screen(HelpScreen())
 
     def action_context(self) -> None:
-        """Choose subscription and resource-group scope without leaving the TUI."""
+        """Choose a subscription without leaving the TUI."""
         selected = self.app.subscription_filter[0] if len(self.app.subscription_filter) == 1 else ""
-        self.app.notify("Loading subscriptions and resource groups…", timeout=5)
-        self.app.open_context_picker(selected, self.resource_group_choice, self._show_context_picker)
+        self.app.notify("Loading subscriptions…", timeout=5)
+        self.app.open_context_picker(selected, self._show_context_picker)
 
     def _show_context_picker(
         self,
         subscriptions: dict[str, str],
-        resource_groups: dict[str, list[str]],
         selected_subscription: str,
-        selected_resource_group: str,
     ) -> None:
         self.app.sub_names = subscriptions
         self.app.push_screen(
-            ContextScreen(subscriptions, resource_groups, selected_subscription, selected_resource_group),
+            ContextScreen(subscriptions, selected_subscription),
             self._context_selected,
         )
 
     def _context_selected(self, result: tuple[str, str] | None) -> None:
         if result is None:
             return
-        subscription, resource_group = result
-        if subscription and resource_group and not any(
-            a.sub == subscription and a.rg == resource_group for a in self.all_apps
-        ):
-            resource_group = ""
-            self.app.notify("That resource group is not in the selected subscription; showing all groups.",
-                            severity="warning", timeout=6)
+        subscription = result
         self.app.subscription_filter = [subscription] if subscription else []
-        self.resource_group_choice = resource_group
         self.sub_ids = None
         self.load()
 
@@ -401,7 +382,7 @@ class AppsScreen(K9sScreen):
         self.command_mode = True
         box = self.query_one("#filter", Input)
         box.border_title = "command"
-        box.placeholder = "environment name · all · problems · help · quit   (enter to run, esc to cancel)"
+        box.placeholder = "sub <name> · environment · all · problems · help · quit   (enter to run, esc to cancel)"
         box.value = ""
         box.display = True
         box.focus()
@@ -418,6 +399,16 @@ class AppsScreen(K9sScreen):
             self.problems_only = True
         elif cmd in ("up", "ok"):
             self.problems_only = False
+        elif cmd.startswith(("sub ", "subscription ")):
+            query = cmd.split(" ", 1)[1].strip()
+            match = next((sub_id for sub_id, name in self.app.sub_names.items()
+                          if query in sub_id.lower() or query in name.lower()), "")
+            if not match:
+                self.app.notify(f"No subscription matches '{query}'", severity="warning")
+            else:
+                self.app.subscription_filter = [match]
+                self.sub_ids = None
+                self.load()
         elif cmd:
             match = next((e for e in self.envs if cmd in e.lower()), "")
             if not match:

@@ -26,9 +26,9 @@ C_BORDER = "#2f81f7"
 
 
 LOGO = "\n".join([
-    "  ACAPILOT",
-    "  AZURE CONTAINER APPS",
-    "  OPERATIONS TUI",
+    "  >>> ACAPILOT",
+    "  AZURE / CONTAINER APPS",
+    "  OPERATIONS CLI TUI",
 ])
 
 

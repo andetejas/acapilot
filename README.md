@@ -121,8 +121,10 @@ automatic because the session is shared with other Azure tools.
 
 The application opens on the **Apps** screen.
 
-1. Press `g` to load and choose a subscription and resource group.
-2. Choose **All subscriptions** or **All resource groups** to clear a filter.
+1. Press `g` to load and choose a subscription. Type in the search box to
+   narrow a large subscription list.
+2. Press `/` to filter visible apps, or `:` and enter `sub <name>` to switch
+   subscriptions directly from the command bar.
 3. Press `e` to cycle environments, or `1`–`9` to jump to an environment.
 4. Select an app with the arrow keys.
 5. Press `Enter` to inspect revisions and replicas.
@@ -136,7 +138,7 @@ The application opens on the **Apps** screen.
 
 | Key | Action |
 |---|---|
-| `g` | Select subscription and resource group |
+| `g` | Search and switch subscription |
 | `e` | Cycle environments |
 | `1`–`9`, `0` | Select an environment or all environments |
 | `/` | Filter by app, environment, or status |
@@ -289,6 +291,20 @@ Merges to `main` automatically:
 
 See [GitHub Releases](https://github.com/andetejas/acapilot/releases) for
 downloads and [CHANGELOG.md](CHANGELOG.md) for user-facing changes.
+
+### Upgrading on Windows
+
+You do not need to download the executable for every run. Download it only
+when upgrading to a new release:
+
+- **Portable executable:** replace the old `acapilot.exe` with the new
+  release asset. Close acapilot first, then run `acapilot --version` to verify.
+- **Chocolatey:** run `choco upgrade acapilot -y`. Chocolatey replaces the
+  installed executable and preserves your Azure CLI login and
+  `~\.acapilot\config.toml`.
+- **Local source checkout:** activate the existing virtual environment and
+  run `git pull`, then `python -m pip install -e ".[dev]"`. No executable
+  rebuild is needed.
 
 ### Release documentation checklist
 
