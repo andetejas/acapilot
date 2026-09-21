@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.20
+
 - Fix update checks for installs from a local package folder: `update_source` now accepts Windows folder and network paths (for example `C:\packages`), which were rejected before.
 - Pressing `U` with no update pending now says which source it checked and the newest version there, or why the check failed, instead of only "latest version".
 - The release workflow can push each new package to an internal Chocolatey/NuGet feed when `INTERNAL_FEED_URL` and `INTERNAL_FEED_API_KEY` secrets are set.
@@ -91,6 +93,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
