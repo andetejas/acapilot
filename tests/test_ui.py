@@ -152,7 +152,7 @@ def test_context_picker_and_auth_shortcuts_are_visible():
             assert type(app.screen).__name__ == "ContextScreen"
             assert len(app.screen.subscriptions) == 2
             await pilot.click("#subscription-search")
-            await pilot.press("0", "0", "0", "0")
+            await pilot.press(*list("0000"))
             await pilot.pause(0.2)
             labels = [str(option[0]) for option in app.screen.query_one("#context-subscription", Select)._options]
             assert any("0000-mock" in label for label in labels)
