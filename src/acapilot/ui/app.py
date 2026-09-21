@@ -15,7 +15,7 @@ from ..models import AppInfo
 from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
 from ..util import _p
 from .apps import AppsScreen
-from .chrome import K9sScreen
+from .chrome import K9sScreen, Pet
 from .logs import LogScreen
 
 try:
@@ -91,6 +91,7 @@ class Acapilot(App):
     @work(thread=True, group="context", exit_on_error=False)
     def load_context(self) -> None:
         """Header info: which subscriptions and which user we are looking through."""
+        self.call_from_thread(self._pet_react, "working")
         try:
             subs = self.az.subscriptions()
             wanted = [x.lower() for x in self.subscription_filter]
@@ -102,9 +103,12 @@ class Acapilot(App):
             user = self.az.identity()
         except Exception as exc:
             context, user, by_id = f"error: {exc}"[:40], "-", {}
+            self.call_from_thread(self._pet_react, "error", 5.0)
 
         def apply() -> None:
             self.context_name, self.user_name, self.sub_names = context, user, by_id
+            if user != "-":
+                self._pet_react("success")
             if isinstance(self.screen, K9sScreen):
                 self.screen.refresh_chrome()
             if not self.mock and not self._auth_notice_shown:
@@ -116,6 +120,13 @@ class Acapilot(App):
                     self.notify("Using the cached Azure CLI session. Press L to sign in again or K to log out.",
                                 timeout=8)
         self.call_from_thread(apply)
+
+    def _pet_react(self, state: str, hold: float = 3.0) -> None:
+        """Keep status animation optional when a screen has not mounted yet."""
+        try:
+            self.screen.query_one(Pet).react(state, hold)
+        except Exception:
+            pass
 
     def auth_action(self, action: str) -> bool:
         """Run Azure CLI authentication interactively without storing credentials in acapilot."""
