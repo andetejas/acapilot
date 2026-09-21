@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.15
+
 - Add a documented release checklist for keeping README and changelog content aligned.
 - Add optional enterprise/private CA bundle support without disabling TLS verification.
 - Add a Chocolatey install/uninstall path that cleans the real executable directory and machine PATH.
@@ -59,3 +61,4 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
