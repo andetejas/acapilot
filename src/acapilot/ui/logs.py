@@ -71,7 +71,7 @@ class LogScreen(K9sScreen):
         return ["apps", self.target.env, self.target.name, "logs"]
 
     def info_rows(self):
-        return [("Context", self.app.context_for(self.target), ""),
+        return [("Subscription", self.app.context_for(self.target), ""),
                 ("Environment", self.target.env, f"bold {C_SCOPE}"),
                 ("App", self.target.name, ""),
                 ("Replica", self.replica, "dim"),

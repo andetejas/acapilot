@@ -7,7 +7,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Label, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static
 
 from ..branding import C_ACTION, C_KEY, C_LABEL, C_SCOPE
 
@@ -20,7 +20,8 @@ class HelpScreen(ModalScreen):
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
                        ("/", "filter rows"), (":", "command (env name, all, problems, help, quit)"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
-                       ("g", "choose subscription / resource group"), ("L", "Azure login"),
+                       ("g", "switch subscription"), ("/", "filter apps"),
+                       (":", "sub <name> or environment command"), ("L", "Azure login"),
                        ("K", "Azure logout"),
                        ("p", "problems only"), ("o", "open in Azure portal"), ("u", "open app URL"),
                        ("r", "refresh now"), ("?", "this help"), ("q", "quit"))),
@@ -69,59 +70,53 @@ class ConfirmScreen(ModalScreen[bool]):
         self.dismiss(value)
 
 
-class ContextScreen(ModalScreen[tuple[str, str] | None]):
-    """Choose the subscription and resource-group scope for the apps list."""
+class ContextScreen(ModalScreen[str | None]):
+    """Search and choose the subscription scope for the apps list."""
 
+    AUTO_FOCUS = "#subscription-search"
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     def __init__(
         self,
         subscriptions: dict[str, str],
-        resource_groups: dict[str, list[str]],
         selected_subscription: str = "",
-        selected_resource_group: str = "",
     ) -> None:
         super().__init__()
         self.subscriptions = subscriptions
-        self.resource_groups = resource_groups
         self.selected_subscription = selected_subscription
-        self.selected_resource_group = selected_resource_group
+        self._options: list[tuple[str, str]] = []
 
     def compose(self) -> ComposeResult:
-        sub_options = [("All subscriptions", "")]
-        sub_options.extend((f"{name} ({sub_id})", sub_id)
-                           for sub_id, name in sorted(self.subscriptions.items(), key=lambda x: x[1].lower()))
-        rg_options = self._resource_group_options(self.selected_subscription)
         with Vertical(id="dialog"):
-            yield Static(Text("Azure context", style=f"bold {C_LABEL}"))
+            yield Static(Text("Subscriptions", style=f"bold {C_LABEL}"))
+            yield Input(placeholder="type to search subscriptions…", id="subscription-search")
             yield Label("Subscription")
-            yield Select(sub_options, value=self.selected_subscription, id="context-subscription")
-            yield Label("Resource group")
-            yield Select(rg_options, value=self.selected_resource_group, id="context-resource-group")
+            yield Select(self._filtered_options(""), value=self.selected_subscription, id="context-subscription")
             with Horizontal():
                 yield Button("Apply", variant="primary", id="context-apply")
                 yield Button("Cancel", id="context-cancel")
 
-    def _resource_group_options(self, subscription: str) -> list[tuple[str, str]]:
-        groups = self.resource_groups.get(subscription, []) if subscription else sorted(
-            {group for values in self.resource_groups.values() for group in values}
-        )
-        return [("All resource groups", "")] + [(group, group) for group in groups]
+    def _filtered_options(self, query: str) -> list[tuple[str, str]]:
+        q = query.strip().lower()
+        options = [("All subscriptions", "")]
+        options.extend((f"{name} ({sub_id})", sub_id)
+                       for sub_id, name in sorted(self.subscriptions.items(), key=lambda x: x[1].lower())
+                       if not q or q in name.lower() or q in sub_id.lower())
+        self._options = options
+        return options
 
-    @on(Select.Changed, "#context-subscription")
-    def subscription_changed(self, event: Select.Changed) -> None:
-        resource_groups = self.query_one("#context-resource-group", Select)
-        current = str(resource_groups.value or "")
-        options = self._resource_group_options(str(event.value or ""))
-        resource_groups.set_options(options)
-        if current in {value for _, value in options}:
-            resource_groups.value = current
+    @on(Input.Changed, "#subscription-search")
+    def search_changed(self, event: Input.Changed) -> None:
+        select = self.query_one("#context-subscription", Select)
+        current = str(select.value or "")
+        options = self._filtered_options(event.value)
+        select.set_options(options)
+        select.value = current if current in {value for _, value in options} else ""
 
     @on(Button.Pressed, "#context-apply")
     def apply(self) -> None:
         subscription = self.query_one("#context-subscription", Select).value
-        resource_group = self.query_one("#context-resource-group", Select).value
-        self.dismiss((str(subscription or ""), str(resource_group or "")))
+        self.dismiss(str(subscription or ""))
 
     @on(Button.Pressed, "#context-cancel")
     def cancel(self) -> None:

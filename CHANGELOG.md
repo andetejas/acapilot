@@ -5,6 +5,8 @@
 - Add a documented release checklist for keeping README and changelog content aligned.
 - Add optional enterprise/private CA bundle support without disabling TLS verification.
 - Add a Chocolatey install/uninstall path that cleans the real executable directory and machine PATH.
+- Replace resource-group context selection in the main TUI flow with searchable subscription switching.
+- Add `: sub <name>` command support and clarify Windows upgrade paths.
 
 ## 0.9.10
 
