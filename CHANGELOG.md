@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.18
+
 - Apps list now shows a **DEPLOYED** column (IST date/time and age of the newest active revision) instead of the revision names; open an app to see its revisions.
 - Replace the header's Refresh row with the app **Version**, shown under Problems.
 - Show an IST clock in the bottom-right corner of every screen.
@@ -75,6 +77,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
