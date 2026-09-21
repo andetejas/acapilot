@@ -55,9 +55,24 @@ jobs:
             $text.Substring($match.Groups['version'].Index + $match.Groups['version'].Length)
           Set-Content -Path $path -Value $updated -NoNewline
 
+          $changelogPath = 'CHANGELOG.md'
+          $changelog = Get-Content -Raw $changelogPath
+          $unreleased = [regex]::Match($changelog, '(?ms)^## Unreleased\s*\r?\n(?<body>.*?)(?=^## \d+\.\d+\.\d+|\z)')
+          if (-not $unreleased.Success) {
+            throw "Could not find the Unreleased section in $changelogPath."
+          }
+          $notes = $unreleased.Groups['body'].Value.Trim()
+          if (-not $notes) {
+            $notes = '- Automated release from merged main changes.'
+          }
+          $prefix = $changelog.Substring(0, $unreleased.Index)
+          $history = $changelog.Substring($unreleased.Index + $unreleased.Length).TrimStart()
+          $newChangelog = $prefix + "## Unreleased`n`n## $nextText`n`n$notes`n`n" + $history + "`n"
+          Set-Content -Path $changelogPath -Value $newChangelog -NoNewline
+
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add $path
+          git add $path $changelogPath
           git commit -m "chore: release v$nextText [skip ci]"
           git tag -a $tag -m "Release $tag"
           git push origin HEAD:main

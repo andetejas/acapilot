@@ -261,7 +261,7 @@ Supporting files:
 - `chocolateyinstall.ps1` and `chocolateyuninstall.ps1` — Chocolatey install and cleanup.
 - `.github/workflows/ci.yml` — matrix tests and lint.
 - `.github/workflows/release.yml` — Windows executable and NuGet release.
-- `.github/workflows/version-on-main.yml` — patch version, tag, and release dispatch.
+- `.github/workflows/version-on-main.yml` — patch version, changelog update, tag, and release dispatch.
 - `tests/` — unit tests and Textual mock-data smoke tests.
 
 ## Permissions
@@ -283,11 +283,12 @@ Azure RBAC remains the source of truth. acapilot does not bypass it.
 
 Merges to `main` automatically:
 
-1. Increment the patch version.
-2. Create an annotated `vX.Y.Z` tag.
-3. Build and test the Windows executable.
-4. Run the executable `--version` smoke test against the tag.
-5. Publish `acapilot.exe` and `acapilot.X.Y.Z.nupkg`.
+1. Move the current `Unreleased` notes under the next patch version and reset `Unreleased`.
+2. Increment the patch version.
+3. Create an annotated `vX.Y.Z` tag.
+4. Build and test the Windows executable.
+5. Run the executable `--version` smoke test against the tag.
+6. Publish `acapilot.exe` and `acapilot.X.Y.Z.nupkg`.
 
 See [GitHub Releases](https://github.com/andetejas/acapilot/releases) for
 downloads and [CHANGELOG.md](CHANGELOG.md) for user-facing changes.
@@ -310,7 +311,8 @@ when upgrading to a new release:
 
 For every versioned release:
 
-- [ ] Add a user-visible entry under the matching version in `CHANGELOG.md`.
+- [x] The `version-on-main` workflow automatically moves `Unreleased` notes under the generated version.
+- [ ] Review the generated user-visible entry in `CHANGELOG.md` after the release.
 - [ ] Keep `README.md` commands, shortcuts, package names, and artifact names
       aligned with the current source and workflow.
 - [ ] Check every README workflow/path link against the repository.
