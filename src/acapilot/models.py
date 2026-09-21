@@ -41,6 +41,12 @@ class AppInfo:
     def active(self) -> list:
         return [r for r in self.revisions if _p(r, "active")]
 
+    @property
+    def deployed(self) -> str:
+        """Creation time of the newest active revision, i.e. when the running version was deployed."""
+        times = [str(_p(r, "createdTime")) for r in self.active if _p(r, "createdTime")]
+        return max(times) if times else ""
+
     def primary_revision(self) -> str:
         act = sorted(self.active, key=lambda r: _p(r, "replicas") or 0, reverse=True)
         return act[0]["name"] if act else (self.ready or self.latest)

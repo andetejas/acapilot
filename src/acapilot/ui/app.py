@@ -10,6 +10,7 @@ from textual import work
 from textual.app import App
 from textual.theme import Theme
 
+from .. import __version__, updates
 from ..branding import C_ALERT, C_BORDER, C_LABEL, C_OK, C_SCOPE, C_VALUE
 from ..models import AppInfo
 from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
@@ -74,6 +75,7 @@ class Acapilot(App):
         self.sub_names: dict[str, str] = {}
         self.alert = False
         self._auth_notice_shown = False
+        self.update_info: updates.UpdateInfo | None = None
 
     def on_mount(self) -> None:
         self.register_theme(Theme(
@@ -89,6 +91,8 @@ class Acapilot(App):
         self.theme = "k9s"
         self.push_screen(AppsScreen(self.initial_env))
         self.load_context()
+        if self.config.check_updates and not self.mock:
+            self.check_for_updates()
 
     @work(thread=True, group="context", exit_on_error=False)
     def load_context(self) -> None:
@@ -122,6 +126,69 @@ class Acapilot(App):
                     self.notify("Using the cached Azure CLI session. Press L to sign in again or K to log out.",
                                 timeout=8)
         self.call_from_thread(apply)
+
+    # ---- updates (internal Chocolatey feed)
+    @work(thread=True, exclusive=True, group="updates", exit_on_error=False)
+    def check_for_updates(self, manual: bool = False) -> None:
+        """Ask Chocolatey whether the internal feed has a newer acapilot. Silent unless the user asked."""
+        say = lambda *a, **kw: self.call_from_thread(self.notify, *a, **kw)  # noqa: E731
+        source = self.config.update_source
+        if not updates.valid_source(source):
+            if manual:
+                say(f"update_source '{source}' is not a valid Chocolatey source name or URL.",
+                    severity="error", timeout=10)
+            return
+        if not updates.choco_available():
+            if manual:
+                say("Chocolatey (choco) was not found, so the internal feed cannot be checked.",
+                    severity="warning", timeout=10)
+            return
+        if manual:
+            say("Checking the internal feed for a new version…", timeout=4)
+        info = updates.check(__version__, source)
+
+        def apply() -> None:
+            self.update_info = info
+            if isinstance(self.screen, K9sScreen):
+                self.screen.refresh_chrome()
+            if info:
+                self.notify(f"acapilot {info.latest} is available (you have {info.current}). Press U to upgrade.",
+                            timeout=15)
+            elif manual:
+                self.notify(f"You are on the latest version ({__version__}).", timeout=5)
+        self.call_from_thread(apply)
+
+    def upgrade(self) -> None:
+        """U: install the pending update, or check for one if none is known yet."""
+        if self.mock:
+            self.notify("Mock mode: would check the internal feed and run choco upgrade.", timeout=5)
+            return
+        info = self.update_info
+        if info is None:
+            self.check_for_updates(manual=True)
+            return
+        if not updates.installed_via_choco():
+            self.copy_to_clipboard(info.command)
+            self.notify(f"This copy was not installed by Chocolatey, so it cannot upgrade itself.\n"
+                        f"Command copied to the clipboard:  {info.command}", severity="warning", timeout=12)
+            return
+        from .modals import ConfirmScreen
+
+        def confirmed(ok: bool | None) -> None:
+            if not ok:
+                return
+            try:
+                updates.launch_upgrade(self.config.update_source)
+            except Exception as exc:
+                self.copy_to_clipboard(info.command)
+                self.notify(f"Could not start the upgrade ({exc}). Command copied to the clipboard.",
+                            severity="error", timeout=12)
+                return
+            self.exit()
+        self.push_screen(ConfirmScreen(
+            f"Upgrade acapilot {info.current} → {info.latest}?\n\n"
+            "acapilot will close and an administrator window (UAC prompt) will run:\n"
+            f"  {info.command}\n\nStart acapilot again afterwards."), confirmed)
 
     def _pet_react(self, state: str, hold: float = 3.0) -> None:
         """Keep status animation optional when a screen has not mounted yet."""

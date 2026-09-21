@@ -25,13 +25,21 @@ C_OK = "#7ee787"
 C_BORDER = "#2f81f7"
 
 
-LOGO = "\n".join([
-    "  ╭──────────────────────────────╮",
-    "  │   ☁  A C A P I L O T  ☁     │",
-    "  │   AZURE CONTAINER APPS TUI   │",
-    "  │      ande • cloud/devops     │",
-    "  ╰──────────────────────────────╯",
-])
+LOGO_INNER = 30  # cells between the two vertical borders
+
+
+def logo_box(lines: list[str]) -> str:
+    """Frame text lines in the logo box. Every row is padded to the same width, so borders always line up."""
+    from rich.cells import cell_len
+    rows = ["  ╭" + "─" * LOGO_INNER + "╮"]
+    for line in lines:
+        pad = max(LOGO_INNER - cell_len(line), 0)
+        rows.append("  │" + " " * (pad // 2) + line + " " * (pad - pad // 2) + "│")
+    rows.append("  ╰" + "─" * LOGO_INNER + "╯")
+    return "\n".join(rows)
+
+
+LOGO = logo_box(["☁  A C A P I L O T  ☁", "AZURE CONTAINER APPS TUI", "by Ande"])
 
 
 APP_NAME = "acapilot"

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Apps list now shows a **DEPLOYED** column (IST date/time and age of the newest active revision) instead of the revision names; open an app to see its revisions.
+- Replace the header's Refresh row with the app **Version**, shown under Problems.
+- Show an IST clock in the bottom-right corner of every screen.
+- Logo credit now reads "by Ande", and the logo box is rebuilt so every row has the same width (fixes the stray left border and missing right border on the title row).
+- Add update notifications for installs from an internal Chocolatey feed: a startup check, a header hint, and `U` to upgrade through an elevated `choco upgrade` window. Configure with `check_updates` and `update_source`, or `--no-update-check` and `--update-source`.
+
 ## 0.9.17
 
 - Automated release from merged main changes.

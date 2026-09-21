@@ -35,6 +35,7 @@ a = Analysis(
         "acapilot.debug",
         "acapilot.mock",
         "acapilot.util",
+        "acapilot.updates",
         "acapilot.branding",
         "acapilot.constants",
         "acapilot.ui",

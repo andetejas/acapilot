@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
 def _p(obj: dict, key: str, default=None):
@@ -35,3 +37,17 @@ def age(ts: str | None) -> str:
 def clip(text: str, width: int = 32) -> str:
     text = str(text)
     return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def now_ist() -> datetime:
+    """Current time in India Standard Time (fixed UTC+05:30, so no tz database is needed on Windows)."""
+    return datetime.now(IST)
+
+
+def deployed_text(ts: str | None) -> str:
+    """Azure UTC timestamp -> '2026-09-10 13:30 (11d)' in IST, or '-' when unknown."""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", ts or "")
+    if not m:
+        return "-"
+    moment = datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc).astimezone(IST)
+    return f"{moment:%Y-%m-%d %H:%M} ({age(ts)})"

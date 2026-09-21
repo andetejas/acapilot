@@ -23,6 +23,7 @@ class HelpScreen(ModalScreen):
                        ("g", "switch subscription"), ("/", "filter apps"),
                        (":", "sub <name> or environment command"), ("L", "Azure login"),
                        ("K", "Azure logout"),
+                       ("U", "check for / install a new version"),
                        ("p", "problems only"), ("o", "open in Azure portal"), ("u", "open app URL"),
                        ("r", "refresh now"), ("?", "this help"), ("q", "quit"))),
         ("App detail", (("enter / l", "logs for the selected replica"), ("d", "describe this revision"),

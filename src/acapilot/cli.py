@@ -23,6 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--logs", choices=("auto", "rest", "az"),
                    help="log source: auto (REST then az CLI), rest, or az")
     p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
+    p.add_argument("--update-source", help="Chocolatey source (name or URL) of the internal feed to check for updates")
+    p.add_argument("--no-update-check", action="store_true", help="do not look for a newer version at startup")
     p.add_argument("--read-only", action="store_true",
                    help="block restarts, shells and secret values everywhere")
     p.add_argument("--config", help=f"config file (default {config_mod.default_path()})")
@@ -57,6 +59,10 @@ def resolve(args) -> config_mod.Config:
         cfg.logs = args.logs
     if args.ca_bundle is not None:
         cfg.ca_bundle = args.ca_bundle
+    if args.update_source is not None:
+        cfg.update_source = args.update_source
+    if args.no_update_check:
+        cfg.check_updates = False
     if args.read_only:
         cfg.read_only = ["*"]
         cfg.show_secrets = False

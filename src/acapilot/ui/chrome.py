@@ -7,8 +7,19 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Static
 
-from ..branding import C_ACTION, C_ALERT, C_BORDER, C_KEY, C_LABEL, C_OK, C_SCOPE, C_VALUE, LOGO
-from ..util import clip
+from ..branding import (
+    C_ACTION,
+    C_ALERT,
+    C_BORDER,
+    C_KEY,
+    C_LABEL,
+    C_OK,
+    C_SCOPE,
+    C_VALUE,
+    LOGO,
+    logo_box,
+)
+from ..util import clip, now_ist
 
 
 class Pet(Static):
@@ -105,11 +116,8 @@ class AnimatedBranding(Static):
     def _tick(self) -> None:
         self._frame += 1
         if self._frame < 3:
-            self.update(Text("  ╭──────────────────────────────╮\n"
-                             f"  │ {'☁  ' if self._frame > 1 else '   '}A C A P I L O T"
-                             f"{'  ☁' if self._frame > 1 else '   '} │\n"
-                             "  │      ────────►  ◄────────     │\n"
-                             "  ╰──────────────────────────────╯",
+            title = "☁  A C A P I L O T  ☁" if self._frame > 1 else "A C A P I L O T"
+            self.update(Text(logo_box([title, "────────►  ◄────────", "by Ande"]),
                              style=f"bold {C_LABEL}"))
         else:
             self.update(render_logo(self.app.alert))
@@ -123,14 +131,31 @@ def render_logo(alert: bool) -> Text:
 
 
 class Crumbs(Static):
-    """k9s-style breadcrumb bar: <apps> <ms-billing-service> <logs>."""
+    """k9s-style breadcrumb bar (<apps> <ms-billing-service> <logs>) with an IST clock at the right edge."""
+
+    _crumbs: list[str] = []
+
+    def on_mount(self) -> None:
+        self.set_interval(1.0, self._draw)
+        self._draw()
+
+    def on_resize(self) -> None:
+        self._draw()
 
     def set_crumbs(self, crumbs: list[str]) -> None:
+        self._crumbs = list(crumbs)
+        self._draw()
+
+    def _draw(self) -> None:
         t = Text()
-        for i, crumb in enumerate(crumbs):
-            last = i == len(crumbs) - 1
+        for i, crumb in enumerate(self._crumbs):
+            last = i == len(self._crumbs) - 1
             t.append(f" <{crumb}> ", style=f"bold black on {C_LABEL if last else C_BORDER}")
             t.append(" ")
+        clock = f"{now_ist():%d %b %Y  %H:%M:%S} IST"
+        gap = self.size.width - t.cell_len - len(clock) - 1
+        t.append(" " * max(gap, 1))
+        t.append(clock, style=f"bold {C_LABEL}")
         self.update(t)
 
 

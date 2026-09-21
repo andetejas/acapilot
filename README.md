@@ -148,6 +148,7 @@ The application opens on the **Apps** screen.
 | `l` | Logs |
 | `x`, `X` | Shell in a new terminal or this terminal |
 | `L`, `K` | Login or logout |
+| `U` | Check for a new version, or install the one that was found |
 | `r` | Refresh |
 | `?` | Help |
 | `q` | Quit |
@@ -213,6 +214,8 @@ acapilot [options]
       --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
       --exec auto|window|inline
       --shell COMMAND         Shell command for container exec
+      --update-source SOURCE  Chocolatey source (name or URL) of the internal feed to check
+      --no-update-check       Do not look for a newer version at startup
       --read-only             Block restarts, shells, and secret values
       --config PATH           Use a config file instead of ~/.acapilot/config.toml
       --write-config          Create a starter config file
@@ -229,7 +232,8 @@ acapilot --write-config
 ```
 
 The file supports `env`, `subscriptions`, `refresh`, `parallel`, `logs`,
-`ca_bundle`, `exec`, `shell`, `read_only`, `show_secrets`, and `theme`.
+`ca_bundle`, `exec`, `shell`, `read_only`, `show_secrets`, `check_updates`,
+`update_source`, and `theme`.
 Command-line options override file values. Production-like environments
 (`prd`, `prod`, and `production`) are read-only by default.
 
@@ -243,6 +247,7 @@ CLI (src/acapilot/cli.py)
   ├─ mock.py         Offline Azure implementation for development/tests
   ├─ logs.py         Timestamp normalization and log-level styling
   ├─ terminal.py     Shell handoff and clipboard integration
+  ├─ updates.py      Internal-feed update check and Chocolatey upgrade hand-off
   └─ ui/
       ├─ app.py      Textual application, auth, context refresh, safety
       ├─ apps.py     Subscription/resource-group/environment app list
@@ -293,6 +298,35 @@ Merges to `main` automatically:
 See [GitHub Releases](https://github.com/andetejas/acapilot/releases) for
 downloads and [CHANGELOG.md](CHANGELOG.md) for user-facing changes.
 
+### Update notifications (internal Chocolatey feed)
+
+When acapilot was installed from your internal Chocolatey feed, it can tell you
+that a newer version is published and upgrade for you:
+
+1. At startup, in the background, acapilot runs `choco search acapilot --exact`.
+   Chocolatey already holds the feed address and your credentials, so acapilot
+   never handles feed passwords or downloads files itself.
+2. If the feed has a newer version, a notification appears and the header's
+   **Version** line shows `0.9.17  ↑ 0.9.18 · U`.
+3. Press `U`. After you confirm, acapilot closes and an administrator window
+   (Windows UAC prompt) waits for it to exit, then runs
+   `choco upgrade acapilot -y`. Start acapilot again afterwards. The window is
+   separate because Windows cannot replace an executable that is still running.
+4. Press `U` at any time with no update pending to check on demand.
+
+Settings, all optional:
+
+```toml
+check_updates = true                # set false to turn the startup check off
+update_source = "internal-feed"     # Chocolatey source name or URL; empty uses your configured sources
+```
+
+`--no-update-check` and `--update-source` do the same from the command line.
+The check needs the `choco` command on `PATH` and does nothing without it.
+Copies that were not installed by Chocolatey (a source checkout or a portable
+`.exe`) do not upgrade themselves; `U` copies the upgrade command to the
+clipboard instead. A failed check is silent at startup and never blocks the app.
+
 ### Upgrading on Windows
 
 You do not need to download the executable for every run. Download it only
@@ -300,7 +334,8 @@ when upgrading to a new release:
 
 - **Portable executable:** replace the old `acapilot.exe` with the new
   release asset. Close acapilot first, then run `acapilot --version` to verify.
-- **Chocolatey:** run `choco upgrade acapilot -y`. Chocolatey replaces the
+- **Chocolatey:** press `U` in acapilot when it reports a new version, or run
+  `choco upgrade acapilot -y` yourself. Chocolatey replaces the
   installed executable and preserves your Azure CLI login and
   `~\.acapilot\config.toml`.
 - **Local source checkout:** activate the existing virtual environment and

@@ -16,7 +16,7 @@ from .. import __version__ as VERSION
 from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..constants import APPS_QUERY, OK_STATES, PENDING, SEVERITY, STYLE
 from ..models import AppInfo
-from ..util import short_image
+from ..util import deployed_text, short_image
 from .chrome import Crumbs, K9sScreen
 from .describe import DescribeScreen
 from .detail import AppScreen
@@ -28,7 +28,7 @@ class AppsScreen(K9sScreen):
     CRUMBS = ["apps"]
     HINTS = (("enter", "Open"), ("e", "Environment"), ("d", "Describe"), ("p", "Problems"),
              ("l", "Logs"), ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"),
-             ("L", "Login"), ("K", "Logout"), ("r", "Refresh"), ("?", "Help"))
+             ("L", "Login"), ("K", "Logout"), ("U", "Upgrade"), ("r", "Refresh"), ("?", "Help"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
@@ -39,6 +39,7 @@ class AppsScreen(K9sScreen):
         Binding("g", "context", "Subscriptions"),
         Binding("L", "login", "Login", show=False),
         Binding("K", "logout", "Logout", show=False),
+        Binding("U", "upgrade", "Upgrade", show=False),
         Binding("p", "problems", "Problems"),
         Binding("o", "portal", "Portal"),
         Binding("u", "url", "URL"),
@@ -78,7 +79,7 @@ class AppsScreen(K9sScreen):
         table = self.query_one("#apps", DataTable)
         for label, key, width in (("STATUS", "status", 10), ("ENVIRONMENT", "env", 22), ("APP", "name", 26),
                                   ("REPLICAS", "replicas", 8), ("IMAGE", "image", 30),
-                                  ("ACTIVE REVISION", "revision", 34), ("NOTE", "detail", None)):
+                                  ("DEPLOYED", "deployed", 24), ("NOTE", "detail", None)):
             table.add_column(label, key=key, width=width)
         table.focus()
         self.refresh_chrome()
@@ -172,7 +173,7 @@ class AppsScreen(K9sScreen):
         if self.problems_only or self.query_text:
             self._dirty = True          # rebuilt at most a few times a second by _flush
         elif app.id in table.rows:
-            for key, value in zip(("status", "env", "name", "replicas", "image", "revision", "detail"),
+            for key, value in zip(("status", "env", "name", "replicas", "image", "deployed", "detail"),
                                   self._cells(app), strict=False):
                 table.update_cell(app.id, key, value)
         self._status_dirty = True
@@ -212,12 +213,12 @@ class AppsScreen(K9sScreen):
 
     @staticmethod
     def _cells(a: AppInfo):
-        revs = ", ".join(r["name"] for r in a.active) or "-"
+        deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
         detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
         image = short_image(a.image) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
         return (Text(a.status, style=STYLE.get(a.status, "")), a.env, a.name,
                 PENDING if a.replicas is None else str(a.replicas), image,
-                revs if len(revs) <= 45 else revs[:44] + "…", detail)
+                deployed, detail)
 
     def _rebuild(self) -> None:
         table = self.query_one("#apps", DataTable)
@@ -253,7 +254,16 @@ class AppsScreen(K9sScreen):
                 ("Replicas", str(replicas), ""),
                 ("Problems", f"{len(bad)}" + (f"  ({len(unknown)} unreadable)" if unknown else ""),
                  f"bold {C_ALERT if bad else C_OK}"),
-                ("Refresh", f"{self.app.refresh_secs}s · {self.last_loaded or 'loading…'} · {VERSION}", "dim")]
+                self._version_row()]
+
+    def _version_row(self) -> tuple[str, str, str]:
+        info = self.app.update_info
+        if info:
+            return ("Version", f"{VERSION}  ↑ {info.latest} · U", f"bold {C_LABEL}")
+        return ("Version", VERSION, "dim")
+
+    def action_upgrade(self) -> None:
+        self.app.upgrade()
 
     def _set_status_message(self, msg: str) -> None:
         self.query_one("#statusbar", Static).update(Text(msg, style="dim"))

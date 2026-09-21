@@ -11,6 +11,8 @@ Everything is optional. Command line flags always win over the file.
     subscriptions = ["RFC-COMMON-NPRD-02"]
     read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
     show_secrets = true         # allow revealing secret values at all
+    check_updates = true        # look for a newer version on the Chocolatey feed at startup
+    update_source = ""          # Chocolatey source name or URL (default: your configured sources)
 
     [theme]
     label = "#f0a45d"
@@ -42,6 +44,8 @@ class Config:
     ca_bundle: str = ""
     read_only: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ONLY))
     show_secrets: bool = True
+    check_updates: bool = True
+    update_source: str = ""
     theme: dict = field(default_factory=dict)
     path: str = ""
     note: str = ""
@@ -84,6 +88,8 @@ def load(path: str | None = None) -> Config:
     if "read_only" in data:
         cfg.read_only = [str(x) for x in data["read_only"]]
     cfg.show_secrets = bool(data.get("show_secrets", cfg.show_secrets))
+    cfg.check_updates = bool(data.get("check_updates", cfg.check_updates))
+    cfg.update_source = str(data.get("update_source", cfg.update_source))
     cfg.theme = dict(data.get("theme", {}))
     return cfg
 
@@ -100,6 +106,10 @@ logs = "auto"            # auto | rest | az
 ca_bundle = ""
 read_only = ["*prd*", "*prod*"]
 show_secrets = true
+# Startup check for a newer version, using Chocolatey and your internal feed.
+check_updates = true
+# Chocolatey source name or URL of the internal feed; empty uses your configured sources.
+update_source = ""
 
 [theme]
 # label = "#f0a45d"

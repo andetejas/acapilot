@@ -1,0 +1,130 @@
+"""Update check and upgrade hand-off for installs that come from an internal Chocolatey feed.
+
+acapilot never downloads or replaces its own executable. It asks Chocolatey, which already knows the
+internal feed and how to authenticate to it, what the newest published version is. When the user
+confirms, a separate elevated PowerShell window waits for acapilot to exit and then runs
+``choco upgrade``. That order matters: Windows cannot overwrite an executable that is still running.
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+
+PACKAGE = "acapilot"
+INSTALL_DIR_NAME = "acapilot"  # matches chocolateyinstall.ps1: %ProgramData%\acapilot
+CHECK_TIMEOUT = 45
+
+# Feed names and URLs only: letters, digits and the punctuation found in URLs. Nothing a shell could act on.
+_SAFE_SOURCE = re.compile(r"^[\w.:/@%+~=?&#-]+$")
+
+
+@dataclass
+class UpdateInfo:
+    current: str
+    latest: str
+    command: str
+
+
+def parse_version(text: str | None) -> tuple[int, ...] | None:
+    """'0.9.18' -> (0, 9, 18). Pre-release suffixes and anything unparseable return None."""
+    match = re.fullmatch(r"\s*v?(\d+(?:\.\d+){0,3})\s*", text or "")
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def is_newer(latest: str | None, current: str | None) -> bool:
+    new, old = parse_version(latest), parse_version(current)
+    return bool(new and old and new > old)
+
+
+def valid_source(source: str) -> bool:
+    return not source or bool(_SAFE_SOURCE.match(source))
+
+
+def upgrade_command(source: str = "") -> str:
+    """The command a person could run by hand, also shown in the confirmation dialog."""
+    if not valid_source(source):
+        raise ValueError(f"unsupported update source: {source!r}")
+    return f"choco upgrade {PACKAGE} -y" + (f" --source {source}" if source else "")
+
+
+def _quiet_flags() -> dict:
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def latest_version(source: str = "", *, which=shutil.which, run=subprocess.run) -> str | None:
+    """Newest version of the package on the feed, or None if Chocolatey cannot answer."""
+    choco = which("choco")
+    if not choco or not valid_source(source):
+        return None
+    cmd = [choco, "search", PACKAGE, "--exact", "--limit-output"]
+    if source:
+        cmd += ["--source", source]
+    try:
+        result = run(cmd, capture_output=True, text=True, timeout=CHECK_TIMEOUT,
+                     stdin=subprocess.DEVNULL, **_quiet_flags())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode:
+        return None
+    best: str | None = None
+    for line in (result.stdout or "").splitlines():
+        name, _, version = line.strip().partition("|")
+        if name.lower() == PACKAGE and parse_version(version):
+            if best is None or parse_version(version) > parse_version(best):
+                best = version.strip()
+    return best
+
+
+def check(current: str, source: str = "", **kw) -> UpdateInfo | None:
+    """UpdateInfo when the feed offers a newer version than `current`, otherwise None."""
+    latest = latest_version(source, **kw)
+    if latest and is_newer(latest, current):
+        return UpdateInfo(current, latest, upgrade_command(source))
+    return None
+
+
+def choco_available() -> bool:
+    return shutil.which("choco") is not None
+
+
+def installed_via_choco(executable: str | None = None) -> bool:
+    """True for the Chocolatey-installed exe (%ProgramData%\\acapilot\\acapilot.exe), not a dev checkout."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return False
+    exe = os.path.normcase(os.path.abspath(executable or sys.executable))
+    root = os.path.normcase(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), INSTALL_DIR_NAME))
+    return exe.startswith(root + os.sep)
+
+
+def upgrade_script(source: str, pid: int) -> str:
+    """PowerShell that waits for acapilot to exit, upgrades, and keeps the window open to show the result."""
+    command = upgrade_command(source)
+    return "\n".join([
+        f"Wait-Process -Id {int(pid)} -ErrorAction SilentlyContinue",
+        "Write-Host 'Upgrading acapilot...' -ForegroundColor Cyan",
+        command,
+        "if ($LASTEXITCODE -eq 0) { Write-Host 'Done. Start acapilot again to use the new version.' "
+        "-ForegroundColor Green } else { Write-Host \"Upgrade failed (exit code $LASTEXITCODE).\" "
+        "-ForegroundColor Red }",
+        "Read-Host 'Press Enter to close'",
+    ])
+
+
+def launch_upgrade(source: str = "", pid: int | None = None) -> None:
+    """Open an elevated PowerShell (UAC prompt) that upgrades once this process has exited."""
+    if os.name != "nt":
+        raise RuntimeError("automatic upgrade is only available on Windows")
+    script = upgrade_script(source, pid or os.getpid())
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    outer = (f"Start-Process powershell -Verb RunAs -ArgumentList "
+             f"'-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{encoded}'")
+    subprocess.Popen(["powershell", "-NoProfile", "-Command", outer],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=subprocess.CREATE_NO_WINDOW)

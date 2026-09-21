@@ -1,0 +1,117 @@
+"""Update check against the internal Chocolatey feed, and the upgrade hand-off."""
+import asyncio
+import base64
+import os
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from acapilot import updates
+from acapilot.cli import build_parser, resolve
+from acapilot.config import Config
+from acapilot.mock import MockAzure
+from acapilot.ui.app import Acapilot
+
+
+def fake_run(stdout="", returncode=0, calls=None):
+    def run(cmd, **kw):
+        if calls is not None:
+            calls.append(cmd)
+        return SimpleNamespace(stdout=stdout, returncode=returncode)
+    return run
+
+
+def test_version_parsing_and_comparison():
+    assert updates.parse_version("0.9.18") == (0, 9, 18)
+    assert updates.parse_version("v1.2.3") == (1, 2, 3)
+    assert updates.parse_version("1.0.0-beta1") is None and updates.parse_version("") is None
+    assert updates.is_newer("0.9.18", "0.9.17") and updates.is_newer("0.10.0", "0.9.99")
+    assert not updates.is_newer("0.9.17", "0.9.17") and not updates.is_newer("0.9.16", "0.9.17")
+    assert not updates.is_newer("garbage", "0.9.17")
+
+
+def test_latest_version_reads_choco_output_and_picks_highest():
+    out = "other|9.9.9\nacapilot|0.9.17\nacapilot|0.9.18\n"
+    calls = []
+    got = updates.latest_version("internal", which=lambda n: "choco", run=fake_run(out, calls=calls))
+    assert got == "0.9.18"
+    assert calls[0][:2] == ["choco", "search"] and "--source" in calls[0] and "internal" in calls[0]
+
+
+def test_latest_version_is_quiet_when_choco_cannot_answer():
+    assert updates.latest_version(which=lambda n: None) is None
+    assert updates.latest_version(which=lambda n: "choco", run=fake_run("", returncode=1)) is None
+    assert updates.latest_version("bad source; rm -rf", which=lambda n: "choco", run=fake_run("acapilot|1.0.0")) is None
+
+    def boom(cmd, **kw):
+        raise OSError("no such file")
+    assert updates.latest_version(which=lambda n: "choco", run=boom) is None
+
+
+def test_check_only_reports_newer_versions():
+    kw = dict(which=lambda n: "choco")
+    info = updates.check("0.9.17", "https://nexus.example/repo", run=fake_run("acapilot|0.9.18"), **kw)
+    assert info and info.latest == "0.9.18"
+    assert info.command == "choco upgrade acapilot -y --source https://nexus.example/repo"
+    assert updates.check("0.9.18", run=fake_run("acapilot|0.9.18"), **kw) is None
+    assert updates.check("0.9.19", run=fake_run("acapilot|0.9.18"), **kw) is None
+
+
+def test_upgrade_command_rejects_shell_metacharacters():
+    assert updates.upgrade_command() == "choco upgrade acapilot -y"
+    for bad in ("x; calc", "x && y", "a b", "$(whoami)", "'quoted'"):
+        with pytest.raises(ValueError):
+            updates.upgrade_command(bad)
+
+
+def test_upgrade_script_waits_for_exit_then_upgrades():
+    script = updates.upgrade_script("internal", 4321)
+    lines = script.splitlines()
+    assert lines[0].startswith("Wait-Process -Id 4321")
+    assert "choco upgrade acapilot -y --source internal" in lines
+    assert lines.index("choco upgrade acapilot -y --source internal") > 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="upgrade launcher is Windows only")
+def test_launch_upgrade_encodes_the_script(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(updates.subprocess, "Popen", lambda cmd, **kw: seen.update(cmd=cmd))
+    updates.launch_upgrade("internal", 99)
+    outer = seen["cmd"][-1]
+    encoded = outer.split("'-EncodedCommand','")[1].split("'")[0]
+    assert "Wait-Process -Id 99" in base64.b64decode(encoded).decode("utf-16-le")
+    assert "-Verb RunAs" in outer
+
+
+def test_dev_checkouts_are_not_treated_as_chocolatey_installs():
+    assert not updates.installed_via_choco(sys.executable)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="TOML needs Python 3.11+")
+def test_update_settings_come_from_config_and_flags(tmp_path):
+    path = tmp_path / "c.toml"
+    path.write_text('check_updates = false\nupdate_source = "internal"\n', encoding="utf-8")
+    cfg = resolve(build_parser().parse_args(["--config", str(path)]))
+    assert cfg.check_updates is False and cfg.update_source == "internal"
+    cfg = resolve(build_parser().parse_args(["--config", str(path), "--update-source", "https://x/y"]))
+    assert cfg.update_source == "https://x/y"
+    assert Config().check_updates is True
+    assert resolve(build_parser().parse_args(["--no-update-check"])).check_updates is False
+
+
+def test_header_shows_pending_update_and_u_key_is_wired():
+    async def scenario():
+        app = Acapilot(MockAzure(), "dev", [], 30, 8, "sh", True, "auto", config=Config())
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(1.5)
+            screen = app.screen
+            assert dict((label, value) for label, value, _ in screen.info_rows())["Version"].count("↑") == 0
+            app.update_info = updates.UpdateInfo("0.9.17", "0.9.18", "choco upgrade acapilot -y")
+            version = dict((label, value) for label, value, _ in screen.info_rows())["Version"]
+            assert "0.9.18" in version and "U" in version
+            before = len(app._notifications)
+            await pilot.press("U")
+            await pilot.pause(0.3)
+            assert len(app._notifications) > before  # mock mode explains what would happen
+    asyncio.run(scenario())
