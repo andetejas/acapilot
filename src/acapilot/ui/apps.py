@@ -26,9 +26,9 @@ from .modals import ContextScreen, HelpScreen
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("d", "Describe"), ("l", "Logs"), ("x", "Shell tab"),
-             ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"), ("e", "Environment"),
-             ("p", "Problems"), ("L", "Login"), ("K", "Logout"), ("r", "Refresh"), ("?", "Help"))
+    HINTS = (("enter", "Open"), ("e", "Environment"), ("d", "Describe"), ("p", "Problems"),
+             ("l", "Logs"), ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"),
+             ("L", "Login"), ("K", "Logout"), ("r", "Refresh"), ("?", "Help"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
@@ -244,9 +244,6 @@ class AppsScreen(K9sScreen):
         selected = self.by_id.get(self._selected_id() or "")
         unknown = [a for a in scope if a.status == "UNKNOWN"]
         pending = [a for a in scope if a.status == PENDING]
-        calls = getattr(self.app.az, "calls", 0)
-        throttled = getattr(self.app.az, "throttled", 0)
-        api = f"{calls} calls" + (f"  ·  {throttled} throttled" if throttled else "")
         return [("Subscription", self.app.context_for(selected), ""),
                 ("User", self.app.user_name, ""),
                 ("Subscription", self.app.context_name, f"bold {C_SCOPE}"),
@@ -256,7 +253,6 @@ class AppsScreen(K9sScreen):
                 ("Replicas", str(replicas), ""),
                 ("Problems", f"{len(bad)}" + (f"  ({len(unknown)} unreadable)" if unknown else ""),
                  f"bold {C_ALERT if bad else C_OK}"),
-                ("Azure API", api if calls else "-", f"bold {C_ALERT}" if throttled else "dim"),
                 ("Refresh", f"{self.app.refresh_secs}s · {self.last_loaded or 'loading…'} · {VERSION}", "dim")]
 
     def _set_status_message(self, msg: str) -> None:

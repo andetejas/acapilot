@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Horizontal
+from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Static
 
@@ -12,16 +12,14 @@ from ..util import clip
 
 
 class Pet(Static):
-    """Small, non-interactive status companion that stays out of the main workflow."""
+    """Small status companion that walks inside the right-hand logo column."""
 
     DEFAULT_CSS = """
     Pet {
-        dock: bottom;
-        width: 24;
+        width: 100%;
         height: 3;
-        margin-right: 1;
-        align: right bottom;
         background: #000000;
+        content-align: left middle;
     }
     """
 
@@ -47,12 +45,16 @@ class Pet(Static):
         frames, color = self._STATES[self.state]
         eyes, mouth = frames[self._frame % len(frames)]
         self._frame += 1
+
+        span = max(0, self.size.width - 7)
         if self.state == "idle":
             self._x += self._direction
-            if not 0 <= self._x <= 12:
+            if self._x <= 0 or self._x >= span:
                 self._direction *= -1
-        art = "\n".join(" " * self._x + line for line in self._CAT.format(
-            e=eyes, m=mouth).splitlines())
+            self._x = max(0, min(self._x, span))
+
+        pad = " " * self._x
+        art = "\n".join(pad + line for line in self._CAT.format(e=eyes, m=mouth).splitlines())
         self.update(Text(art, style=color))
 
     def react(self, state: str, hold: float = 3.0) -> None:
@@ -142,8 +144,9 @@ class K9sScreen(Screen):
         with Horizontal(id="chrome"):
             yield Static(id="hdr-info")
             yield Static(id="hdr-keys")
-            yield AnimatedBranding(render_logo(False), id="hdr-logo")
-            yield Pet()
+            with Vertical(id="hdr-side"):
+                yield AnimatedBranding(render_logo(False), id="hdr-logo")
+                yield Pet()
 
     def info_rows(self) -> list[tuple[str, str, str]]:
         return []

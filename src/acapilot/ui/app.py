@@ -32,6 +32,8 @@ class Acapilot(App):
     #hdr-info {{ width: 50; }}
     #hdr-keys {{ width: 1fr; padding-left: 2; }}
     #hdr-logo {{ width: 34; content-align: right top; }}
+    #hdr-side {{ width: 38; height: auto; }}
+    #hdr-logo {{ width: 100%; height: auto; }}
     #frame {{
         height: 1fr; border: round {C_BORDER};
         border-title-align: center; border-subtitle-align: right;
