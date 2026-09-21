@@ -18,18 +18,20 @@ from ..models import AppInfo
 from ..util import _p, age, clip, short_image
 from .chrome import Crumbs, K9sScreen
 from .describe import DescribeScreen
+from .diagnose import DiagnoseScreen
 from .logs import LogScreen
 from .modals import ConfirmScreen
 
 
 class AppScreen(K9sScreen):
     AUTO_FOCUS = "#replicas"
-    HINTS = (("enter", "Logs"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
+    HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
              ("R", "Restart rev"), ("a", "All revisions"), ("r", "Refresh"), ("esc", "Back"))
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Back"),
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
+        Binding("w", "why", "Why failing?"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("R", "restart", "Restart rev"),
@@ -89,8 +91,10 @@ class AppScreen(K9sScreen):
         if a.error:
             t.append(f"{a.error}\n", style=C_ALERT)
         if a.latest and a.ready and a.latest != a.ready:
-            t.append("newest revision never became ready — press a to see it, then l for its logs\n",
+            t.append("newest revision never became ready — press w to see why, or a then l for its logs\n",
                      style=f"bold {C_LABEL}")
+        elif a.status not in ("UP", "IDLE", "…"):
+            t.append(f"status {a.status} — press w to see why\n", style=f"bold {C_LABEL}")
         t.append("d: service / containers / env vars / secrets", style="dim")
         self.query_one("#info", Static).update(t)
 
@@ -235,6 +239,9 @@ class AppScreen(K9sScreen):
             self.app.call_from_thread(self.app.notify, f"Restart failed: {exc}", severity="error", timeout=15)
         time.sleep(3)
         self.app.call_from_thread(self.load)
+
+    def action_why(self) -> None:
+        self.app.push_screen(DiagnoseScreen(self.target))
 
     def action_toggle_all(self) -> None:
         self.show_all = not self.show_all

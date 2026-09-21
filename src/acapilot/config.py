@@ -4,7 +4,7 @@ Everything is optional. Command line flags always win over the file.
 
     env = "dev"                 # start filtered to this environment
     refresh = 30                # seconds
-    parallel = 8
+    parallel = 4                # concurrent Azure calls; higher is faster but hits throttling sooner
     shell = "sh"
     exec = "auto"               # auto | window | inline
     logs = "auto"               # auto | rest | az
@@ -26,8 +26,11 @@ from dataclasses import dataclass, field
 
 try:  # Python 3.11+
     import tomllib
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = None
+except ModuleNotFoundError:  # pragma: no cover - Python 3.10
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        tomllib = None
 
 DEFAULT_READ_ONLY = ["*prd*", "*prod*", "*production*"]
 
@@ -37,7 +40,7 @@ class Config:
     env: str = ""
     subscriptions: list[str] = field(default_factory=list)
     refresh: int = 30
-    parallel: int = 8
+    parallel: int = 4
     shell: str = "sh"
     exec_mode: str = "auto"
     logs: str = "auto"
@@ -69,7 +72,7 @@ def load(path: str | None = None) -> Config:
         cfg.path = ""
         return cfg
     if tomllib is None:
-        cfg.note = "config file ignored: Python 3.11+ is needed to read TOML"
+        cfg.note = "config file ignored: install tomli to read TOML on Python 3.10"
         return cfg
     try:
         with open(cfg.path, "rb") as fh:
@@ -97,7 +100,7 @@ def load(path: str | None = None) -> Config:
 SAMPLE = '''# acapilot configuration — see https://github.com/andetejas/acapilot
 env = "dev"
 refresh = 30
-parallel = 8
+parallel = 4             # concurrent Azure calls (max 32)
 shell = "sh"
 exec = "auto"            # auto | window | inline
 logs = "auto"            # auto | rest | az

@@ -20,18 +20,20 @@ from ..util import deployed_text, short_image
 from .chrome import Crumbs, K9sScreen
 from .describe import DescribeScreen
 from .detail import AppScreen
+from .diagnose import DiagnoseScreen
 from .modals import ContextScreen, HelpScreen
 
 
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("e", "Environment"), ("d", "Describe"), ("p", "Problems"),
+    HINTS = (("enter", "Open"), ("w", "Why failing?"), ("e", "Environment"), ("d", "Describe"), ("p", "Problems"),
              ("l", "Logs"), ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"),
              ("L", "Login"), ("K", "Logout"), ("U", "Upgrade"), ("r", "Refresh"), ("?", "Help"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
+        Binding("w", "why", "Why failing?"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("slash", "filter", "Filter"),
@@ -247,7 +249,7 @@ class AppsScreen(K9sScreen):
         pending = [a for a in scope if a.status == PENDING]
         return [("Subscription", self.app.context_for(selected), ""),
                 ("User", self.app.user_name, ""),
-                ("Subscription", self.app.context_name, f"bold {C_SCOPE}"),
+                ("Scope", self.app.context_name, f"bold {C_SCOPE}"),
                 ("Environment", self.env_choice or f"all ({len(self.envs)})", f"bold {C_SCOPE}"),
                 ("Apps", f"{len(shown)} shown / {len(self.all_apps)} total"
                          + (f"  ·  {len(pending)} not checked" if pending else ""), ""),
@@ -472,3 +474,7 @@ class AppsScreen(K9sScreen):
     def action_describe(self) -> None:
         if app := self._selected():
             self.app.push_screen(DescribeScreen(app))
+
+    def action_why(self) -> None:
+        if app := self._selected():
+            self.app.push_screen(DiagnoseScreen(app))

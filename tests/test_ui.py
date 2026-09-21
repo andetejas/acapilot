@@ -187,3 +187,32 @@ def test_sub_command_opens_keyboard_subscription_picker():
             assert app.subscription_filter == ["0000-mock"]
 
     run(scenario)
+
+
+def test_secret_values_are_blocked_in_read_only_environments():
+    async def scenario():
+        app = make_app(read_only=["*dev*"])
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            await pilot.press("d")
+            await pilot.pause(1.5)
+            screen = app.screen
+            assert isinstance(screen, DescribeScreen) and "dev" in screen.target.env
+            await pilot.press("s")
+            await pilot.pause(0.4)
+            assert app.screen is screen, "no confirmation dialog may open in a read-only environment"
+            assert screen.secret_values is None
+            assert any("read-only" in n.message for n in app._notifications)
+    run(scenario)
+
+
+def test_log_markers_are_shown_but_never_copied():
+    from rich.text import Text
+
+    from acapilot.models import AppInfo
+    target = AppInfo("id", "app", "dev", "rg", "sub", "loc", "", "", "", "", "", "")
+    screen = LogScreen(target, "rev", "replica", "ctr")
+    screen.history.extend([(Text("hello"), "info"), (Text("── MARK ──"), "marker"), (Text("boom"), "error")])
+    assert "MARK" not in screen._visible_text() and "hello" in screen._visible_text()
+    screen.errors_only = True
+    assert screen._visible("marker") and not screen._visible("info")

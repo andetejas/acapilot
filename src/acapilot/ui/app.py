@@ -32,7 +32,6 @@ class Acapilot(App):
     #chrome {{ height: 8; padding: 0 1; }}
     #hdr-info {{ width: 50; }}
     #hdr-keys {{ width: 1fr; padding-left: 2; }}
-    #hdr-logo {{ width: 34; content-align: right top; }}
     #hdr-side {{ width: 38; height: auto; }}
     #hdr-logo {{ width: 100%; height: auto; }}
     #frame {{
@@ -259,7 +258,6 @@ class Acapilot(App):
         self.copy_to_clipboard(text)
         self.notify(f"Copied {what} to clipboard")
 
-    # ---- links
     # ---- safety
     def is_read_only(self, env: str) -> bool:
         return self.config.is_read_only(env)

@@ -88,7 +88,6 @@ def test_dev_checkouts_are_not_treated_as_chocolatey_installs():
     assert not updates.installed_via_choco(sys.executable)
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="TOML needs Python 3.11+")
 def test_update_settings_come_from_config_and_flags(tmp_path):
     path = tmp_path / "c.toml"
     path.write_text('check_updates = false\nupdate_source = "internal"\n', encoding="utf-8")

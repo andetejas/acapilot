@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-s", "--subscription", action="append", default=[],
                    help="subscription id or name to include (repeatable, default: all)")
     p.add_argument("--refresh", type=int, help="auto-refresh seconds (default 30, minimum 10)")
-    p.add_argument("--parallel", type=int, help="parallel API calls (default 8)")
+    p.add_argument("--parallel", type=int, help="parallel Azure API calls (default 4, maximum 32)")
     p.add_argument("--shell", help="command used by the shell action (default sh)")
     p.add_argument("--exec", dest="exec_mode", choices=("auto", "window", "inline"),
                    help="where a shell opens: auto (new tab, else here), window, inline")
@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     else:
         try:
             from .azure import AzureClient
-            az = AzureClient(cfg.ca_bundle or None)
+            az = AzureClient(cfg.ca_bundle or None, cfg.parallel)
             az.log_mode = cfg.logs
         except ImportError as exc:  # pragma: no cover
             sys.exit(f"Missing dependency ({exc.name}). Run:  pip install 'acapilot'")

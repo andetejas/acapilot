@@ -1,12 +1,9 @@
 """Config file loading, precedence and read-only protection."""
-import sys
 
 import pytest
 
 from acapilot import config as config_mod
 from acapilot.cli import build_parser, resolve
-
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="TOML needs Python 3.11+")
 
 
 def write(tmp_path, text):
@@ -17,7 +14,7 @@ def write(tmp_path, text):
 
 def test_defaults_without_a_file():
     cfg = config_mod.load("/does/not/exist.toml")
-    assert (cfg.refresh, cfg.parallel, cfg.shell, cfg.path) == (30, 8, "sh", "")
+    assert (cfg.refresh, cfg.parallel, cfg.shell, cfg.path) == (30, 4, "sh", "")
     assert cfg.is_read_only("rfc-compass-cae-prd")
     assert not cfg.is_read_only("rfc-compass-cae-dev")
 

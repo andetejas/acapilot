@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New **Why is it failing?** screen (`w` in the apps list and app screen): a plain-language diagnosis from revisions, replica and container state, Azure system events and recent error output, with evidence and next steps for each finding. `l` opens the culprit's logs and `y` copies the report.
+- Secret values can no longer be revealed in read-only environments (production by default), matching the documented policy.
+- `--parallel` now controls how many Azure calls run at once (default 4, maximum 32); retries back off without holding a slot.
+- Python 3.10: the config file is read with `tomli` instead of being ignored.
+- Log markers stay visible in errors-only view and are no longer included in copied or saved logs.
+- Help and header clean-up: no duplicate help entries; the second header row is now labelled Scope.
+- The rebrand helper moved to `tools/rename.py` and is no longer packaged.
+
 ## 0.9.18
 
 - Apps list now shows a **DEPLOYED** column (IST date/time and age of the newest active revision) instead of the revision names; open an app to see its revisions.

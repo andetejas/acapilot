@@ -13,7 +13,7 @@ class MockAzure:
     """Fake data so the UI can be tried without Azure (--mock)."""
 
     def __init__(self) -> None:
-        self.rows, self.revs = [], {}
+        self.rows, self.revs, self.scenario = [], {}, {}
         scenarios = ["up", "up", "idle", "revfail", "up", "unhealthy", "failed", "up"]
         i = 0
         for env in ("rfc-compass-cae-dev", "rfc-compass-cae-qa", "rfc-compass-cae-uat"):
@@ -39,7 +39,10 @@ class MockAzure:
                     self.revs[app_id].append({"name": latest, "properties": {
                         "template": self._template(name, i + 1),
                         "active": False, "replicas": 0, "trafficWeight": 0, "createdTime": "2026-09-15T08:00:00Z",
-                        "healthState": "Unhealthy", "runningState": "Failed"}})
+                        "healthState": "Unhealthy", "runningState": "Failed",
+                        "runningStateDetails": "Deployment Progress Deadline Exceeded. 0/1 replicas ready. "
+                                               "The TargetPort 8080 does not match the listening port 3000."}})
+                self.scenario[app_id] = s
 
     @staticmethod
     def _image(name, i):
@@ -127,10 +130,47 @@ class MockAzure:
     def replicas(self, app_id, revision):
         rev = next(r for r in self.revs[app_id] if r["name"] == revision)
         name = app_id.rsplit("/", 1)[1]
+        unhealthy = self.scenario.get(app_id) == "unhealthy"
         return [{"name": f"{revision}-7f9c{k}", "properties": {
             "runningState": "Running", "createdTime": "2026-09-16T06:00:00Z",
-            "containers": [{"name": name, "ready": True, "restartCount": k, "runningState": "Running"}]}}
+            "containers": [{"name": name, "ready": not unhealthy, "restartCount": 4 if unhealthy else k,
+                            "runningState": "Running",
+                            "runningStateDetails": "Container terminated with exit code '137' (OOMKilled)"
+                            if unhealthy else ""}]}}
             for k in range(_p(rev, "replicas") or 0)]
+
+    def recent_logs(self, app, kind="system", revision="", replica="", container="", tail=100, max_lines=400):
+        time.sleep(0.05)
+        scenario = self.scenario.get(app.id, "up")
+        stamp = "2026-09-21T08:00:00Z"
+
+        def event(kind_, reason, msg):
+            return json.dumps({"TimeStamp": stamp, "Type": kind_, "ContainerAppName": app.name,
+                               "RevisionName": revision or app.latest, "ReplicaName": f"{app.latest}-7f9c0",
+                               "Reason": reason, "Msg": msg})
+        if kind == "system":
+            events = [event("Normal", "RevisionReady", "Revision ready")]
+            if scenario == "unhealthy":
+                events += [event("Warning", "ContainerTerminated",
+                                 "Container 'app' was terminated with exit code '137' because of OOMKilled"),
+                           event("Warning", "ProbeFailed", "Probe of StartUp failed with status code: 503")]
+            elif scenario == "failed":
+                events += [event("Warning", "ImagePullFailure",
+                                 f"Failed to pull image '{app.image}': manifest unknown")]
+            elif scenario == "revfail":
+                events += [event("Warning", "ProbeFailed", "Probe of Readiness failed: dial tcp 10.0.0.5:8080: "
+                                                          "connect: connection refused")]
+            return events
+        if scenario == "revfail":
+            return [json.dumps({"TimeStamp": stamp, "Log": msg}) for msg in (
+                "INFO  Tomcat started on port 3000 (http)",
+                "ERROR Readiness check from 10.0.0.5 never arrived on port 3000")]
+        if scenario in ("unhealthy", "failed"):
+            return [json.dumps({"TimeStamp": stamp, "Log": msg}) for msg in (
+                "INFO  Starting application",
+                "ERROR Failed to connect to database: timeout after 30s",
+                "java.lang.OutOfMemoryError: Java heap space")]
+        return [json.dumps({"TimeStamp": stamp, "Log": "INFO  all good"})]
 
     def restart_revision(self, app_id, revision):
         time.sleep(0.2)

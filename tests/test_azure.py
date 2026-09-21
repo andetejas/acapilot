@@ -99,3 +99,20 @@ def test_identity_never_raises():
     az = AzureClient.__new__(AzureClient)
     az._auth = lambda: {"Authorization": "Bearer invalid"}
     assert az.identity() == "-"
+
+
+def test_parallel_setting_controls_concurrent_calls():
+    assert AzureClient(max_concurrency=12)._request_gate._value == 12
+    assert AzureClient(max_concurrency=0)._request_gate._value == 1
+    assert AzureClient(max_concurrency=99)._request_gate._value == 32
+    assert AzureClient()._request_gate._value == 4
+
+
+def test_backoff_sleeps_without_holding_a_slot(monkeypatch):
+    az = client([FakeResponse(503), FakeResponse(200, {"ok": True})])
+    az._request_gate = threading.BoundedSemaphore(2)
+    az._cooldown_lock, az._throttle_until = threading.Lock(), 0.0
+    free_during_sleep = []
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: free_during_sleep.append(az._request_gate._value))
+    assert az._call("GET", "https://arm/x").json() == {"ok": True}
+    assert free_during_sleep == [2]

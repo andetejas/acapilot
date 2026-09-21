@@ -127,7 +127,7 @@ The application opens on the **Apps** screen.
    subscriptions directly from the command bar.
 3. Press `e` to cycle environments, or `1`–`9` to jump to an environment.
 4. Select an app with the arrow keys.
-5. Press `Enter` to inspect revisions and replicas.
+5. Press `Enter` to inspect revisions and replicas, or `w` to see why an app is failing.
 6. Press `d` to describe the selected app or revision.
 7. Press `l` to stream logs from a running replica.
 8. Press `x` for a shell in a new terminal tab, or `X` for a shell here.
@@ -144,6 +144,7 @@ The application opens on the **Apps** screen.
 | `/` | Filter by app, environment, or status |
 | `p` | Show only problems |
 | `Enter` | Open app details |
+| `w` | Why is it failing? (diagnosis) |
 | `d` | Describe |
 | `l` | Logs |
 | `x`, `X` | Shell in a new terminal or this terminal |
@@ -153,9 +154,31 @@ The application opens on the **Apps** screen.
 | `?` | Help |
 | `q` | Quit |
 
+### Why is it failing? (`w`)
+
+Press `w` on any app, in the apps list or the app screen, for a plain-language
+diagnosis. acapilot reads the app configuration, its revisions (including a
+newest revision that never became ready), replica and container state, the
+recent Azure system events, and the error lines from the most suspicious
+container's output. It then groups what it found into findings, most severe
+first. Each finding shows the evidence it is based on and what to try next.
+
+It recognises, among others: images that cannot be pulled (naming the
+registry and its pull identity), containers running out of memory (showing
+the current memory), secrets that cannot be read from Key Vault, apps not
+listening on the ingress target port, failing health probes, crash loops and
+restart counts, missing capacity or quota, and a health probe that checks a
+different port than ingress. A line in the app's own output alone is reported
+as a warning; it becomes critical only when Azure's state or events confirm it.
+
+On the diagnosis screen, `l` opens the logs of the container behind the top
+finding, `y` copies the whole report for a ticket or chat, and `r` checks
+again. The diagnosis only reads data; it is allowed in read-only
+environments and never shows secret values.
+
 ### Details and logs
 
-In app details, `a` shows inactive revisions, `R` restarts a revision after
+In app details, `w` explains a failure, `a` shows inactive revisions, `R` restarts a revision after
 confirmation, and `Esc` returns to the previous screen.
 
 In the log screen:
@@ -209,7 +232,7 @@ acapilot [options]
   -e, --env TEXT              Start filtered to matching environments
   -s, --subscription VALUE    Limit subscriptions; repeatable
       --refresh SECONDS       Refresh interval, minimum 10
-      --parallel N            Concurrent revision calls, maximum 32
+      --parallel N            Concurrent Azure calls (default 4, maximum 32)
       --logs auto|rest|az     Select log source
       --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
       --exec auto|window|inline
@@ -245,6 +268,7 @@ CLI (src/acapilot/cli.py)
   ├─ azure.py        Azure CLI credential, ARM, Resource Graph, logs, retries
   ├─ models.py       App and revision data models/status calculations
   ├─ mock.py         Offline Azure implementation for development/tests
+  ├─ diagnose.py     Rules that turn Azure data into findings (pure, no Azure calls)
   ├─ logs.py         Timestamp normalization and log-level styling
   ├─ terminal.py     Shell handoff and clipboard integration
   ├─ updates.py      Internal-feed update check and Chocolatey upgrade hand-off
@@ -253,6 +277,7 @@ CLI (src/acapilot/cli.py)
       ├─ apps.py     Subscription/resource-group/environment app list
       ├─ detail.py   Revisions and replicas
       ├─ describe.py Configuration tabs and secret masking
+      ├─ diagnose.py Why-is-it-failing screen and data collection
       ├─ logs.py     Streaming, filtering, marking, copy/save
       ├─ chrome.py   Header, hints, frames, breadcrumbs
       └─ modals.py   Help, confirmation, and context selection
@@ -268,6 +293,8 @@ Supporting files:
 - `.github/workflows/release.yml` — Windows executable and NuGet release.
 - `.github/workflows/version-on-main.yml` — patch version, changelog update, tag, and release dispatch.
 - `tests/` — unit tests and Textual mock-data smoke tests.
+- `scripts/aca-status.sh` — stand-alone bash + jq status report, no Python needed.
+- `tools/rename.py` — rebrand the project under a new name (developer tool, not packaged).
 
 ## Permissions
 

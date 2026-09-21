@@ -38,14 +38,14 @@ class AzureClient:
     MAX_PAGES = 1000
     MAX_ROWS = 100_000
 
-    def __init__(self, ca_bundle: str | None = None) -> None:
+    def __init__(self, ca_bundle: str | None = None, max_concurrency: int = 4) -> None:
         from azure.identity import AzureCliCredential
         self._cred = AzureCliCredential(process_timeout=60)
         self._token = None
         self._lock = threading.Lock()
         self._subscriptions_lock = threading.Lock()
         self._subscriptions_cache: tuple[float, list[dict]] | None = None
-        self._request_gate = threading.BoundedSemaphore(4)
+        self._request_gate = threading.BoundedSemaphore(max(1, min(int(max_concurrency), 32)))
         self._cooldown_lock = threading.Lock()
         self._throttle_until = 0.0
         self._http = requests.Session()
@@ -104,6 +104,7 @@ class AzureClient:
         last: Exception | None = None
         for attempt in range(retries + 1):
             self._throttle_pause()
+            delay = 0.0
             with self._request_gate:
                 self._throttle_pause()
                 self.calls += 1
@@ -124,13 +125,13 @@ class AzureClient:
                                 self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
                         else:
                             delay = min(2 ** attempt, 8) + random.uniform(0.0, 0.25)
-                        time.sleep(delay)
-                        continue
-                    if resp.status_code >= 400:
+                    elif resp.status_code >= 400:
                         raise AzureError(_error_text(resp))
-                    return resp
+                    else:
+                        return resp
             if attempt < retries:
-                time.sleep(min(2 ** attempt, 8) + random.uniform(0.0, 0.25))
+                # Sleep after leaving the gate so a request that is backing off does not hold a slot.
+                time.sleep(delay or (min(2 ** attempt, 8) + random.uniform(0.0, 0.25)))
         raise last or AzureError("request failed")
 
     def _list(self, path: str, api: str = API) -> list:
@@ -251,6 +252,78 @@ class AzureClient:
             except AzureError as exc:
                 errors.append(f"az CLI: {exc}")
         raise AzureError(" | ".join(errors) or "no log source available")
+
+    # ---- one-off reads (no follow) for the diagnosis screen ----------------------------
+    def recent_logs(self, app: AppInfo, kind: str = "system", revision: str = "", replica: str = "",
+                    container: str = "", tail: int = 100, max_lines: int = 400) -> list[str]:
+        """Last lines of system events (kind="system") or container output (kind="console"), without following.
+
+        Uses the same sources as log_stream: REST first, then `az containerapp logs show --follow false`.
+        """
+        errors: list[str] = []
+        if self.log_mode in ("auto", "rest"):
+            try:
+                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                if kind == "system":
+                    urls = self._event_urls(app)
+                else:
+                    urls = [(label, url) for label, url, _ in self._log_urls(app, revision, replica, container)]
+                for label, url in urls:
+                    sep = "&" if "?" in url else "?"
+                    try:
+                        lines, close = self._open_rest_stream(self._http, f"{url}{sep}follow=false", token,
+                                                              container, tail, "json")
+                    except AzureError as exc:
+                        errors.append(f"{label}: {exc}")
+                        continue
+                    try:
+                        out = []
+                        for line in lines:
+                            out.append(line)
+                            if len(out) >= max_lines:
+                                break
+                        return out
+                    finally:
+                        close()
+            except AzureError as exc:
+                errors.append(f"auth token: {exc}")
+        if self.log_mode in ("auto", "az"):
+            try:
+                return self._az_recent(app, kind, revision, replica, container, tail, max_lines)
+            except AzureError as exc:
+                errors.append(f"az CLI: {exc}")
+        raise AzureError(" | ".join(errors) or "no log source available")
+
+    def _event_urls(self, app: AppInfo):
+        try:
+            live = _p(self._call("GET", f"{ARM}{app.id}?api-version={API}").json(), "eventStreamEndpoint", "")
+        except AzureError:
+            live = ""
+        url = live or app.event_stream
+        if url and "/subscriptions/" in url:
+            yield "system events", url
+
+    @staticmethod
+    def _az_recent(app: AppInfo, kind: str, revision: str, replica: str, container: str, tail: int,
+                   max_lines: int) -> list[str]:
+        az = shutil.which("az")
+        if not az:
+            raise AzureError("az CLI not found on PATH")
+        cmd = [az, "containerapp", "logs", "show", "-n", app.name, "-g", app.rg, "--subscription", app.sub,
+               "--type", "system" if kind == "system" else "console", "--follow", "false",
+               "--tail", str(min(tail, 300)), "--format", "json"]
+        if kind != "system":
+            cmd += [x for flag, value in (("--revision", revision), ("--replica", replica),
+                                          ("--container", container)) if value for x in (flag, value)]
+        kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=60, stdin=subprocess.DEVNULL, **kwargs)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise AzureError(f"could not run az: {exc}") from exc
+        if result.returncode:
+            raise AzureError((result.stderr or result.stdout or f"exit code {result.returncode}").strip()[:300])
+        return [line for line in result.stdout.splitlines() if line.strip()][-max_lines:]
 
     def _log_urls(self, app: AppInfo, revision: str, replica: str, container: str):
         rep_path = f"{app.id}/revisions/{revision}/replicas/{replica}"

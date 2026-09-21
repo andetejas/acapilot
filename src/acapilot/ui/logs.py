@@ -99,7 +99,7 @@ class LogScreen(K9sScreen):
             pass
 
     def _visible(self, level: str) -> bool:
-        return not self.errors_only or level in ("error", "meta")
+        return not self.errors_only or level in ("error", "meta", "marker")
 
     def _show_line(self, text: Text, level: str) -> None:
         plain = text.plain
@@ -178,7 +178,7 @@ class LogScreen(K9sScreen):
 
     # ---- actions
     def _visible_text(self) -> str:
-        return "\n".join(t.plain for t, lvl in self.history if lvl != "meta" and self._visible(lvl))
+        return "\n".join(t.plain for t, lvl in self.history if lvl not in ("meta", "marker") and self._visible(lvl))
 
     def action_copy_all(self) -> None:
         text = self._visible_text()

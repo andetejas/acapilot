@@ -375,6 +375,8 @@ class DescribeScreen(K9sScreen):
             self._fill_env_and_secrets()
             self._crumbs()
             return
+        if not self.app.guard(self.target.env, "showing secret values"):
+            return
         warning = (f"\n\n⚠  {self.target.env} looks like PRODUCTION." if is_prod(self.target.env) else "")
         message = (f"Show secret values for {self.target.name} ({self.target.env}) on screen?"
                    f"{warning}\n\nMake sure nobody is watching your screen or recording it.")
