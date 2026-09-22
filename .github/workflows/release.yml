@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  packages: write   # publish the .nupkg to the repository's private GitHub Packages feed
 
 jobs:
   release:
@@ -82,10 +83,57 @@ jobs:
             Write-Host "INTERNAL_FEED_URL is not set; skipping the internal feed push."
             exit 0
           }
+          # acapilot is internal only: never publish to the public Chocolatey Community Repository or nuget.org.
+          if ($env:INTERNAL_FEED_URL -match '(^|[/.@])(chocolatey\.org|nuget\.org)([/:]|$)') {
+            throw "INTERNAL_FEED_URL points at a public repository ($env:INTERNAL_FEED_URL). acapilot is internal only."
+          }
           $version = $env:RELEASE_VERSION.TrimStart('v')
           $package = "artifacts\acapilot.$version.nupkg"
           nuget push $package -Source $env:INTERNAL_FEED_URL -ApiKey $env:INTERNAL_FEED_API_KEY -NonInteractive
           if ($LASTEXITCODE -ne 0) { throw "Pushing $package to the internal feed failed." }
+
+      - name: Publish to GitHub Packages (private to this repository)
+        id: ghpackages
+        continue-on-error: true
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = $env:RELEASE_VERSION.TrimStart('v')
+          $feed = "https://nuget.pkg.github.com/$env:OWNER/index.json"
+          dotnet nuget push "artifacts\acapilot.$version.nupkg" --source $feed --api-key $env:GITHUB_TOKEN --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { throw "Publishing to GitHub Packages failed (exit code $LASTEXITCODE)." }
+          "Published acapilot $version to $feed" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Check Chocolatey can install from GitHub Packages (informational)
+        if: steps.ghpackages.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = $env:RELEASE_VERSION.TrimStart('v')
+          $feed = "https://nuget.pkg.github.com/$env:OWNER/index.json"
+          $found = ''
+          foreach ($attempt in 1..6) {
+            $found = (choco search acapilot --exact --limit-output --source $feed --user $env:OWNER --password $env:GITHUB_TOKEN) -join "`n"
+            if ($found -match "acapilot\|$([regex]::Escape($version))") { break }
+            Start-Sleep -Seconds 15
+          }
+          if ($found -notmatch "acapilot\|$([regex]::Escape($version))") {
+            "Chocolatey could NOT find acapilot $version on GitHub Packages (choco search). Use a package folder or another internal feed." >> $env:GITHUB_STEP_SUMMARY
+            throw "choco search did not find acapilot $version on $feed. Output: $found"
+          }
+          choco install acapilot --version $version --force -y --no-progress --source $feed --user $env:OWNER --password $env:GITHUB_TOKEN
+          if ($LASTEXITCODE -ne 0) {
+            "Chocolatey found acapilot $version on GitHub Packages but could NOT install it." >> $env:GITHUB_STEP_SUMMARY
+            throw "choco install from GitHub Packages failed (exit code $LASTEXITCODE)."
+          }
+          "Chocolatey search and install from GitHub Packages work for acapilot $version." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

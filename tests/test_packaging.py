@@ -61,9 +61,10 @@ def test_nuspec_passes_nugets_schema():
     validate_nuspec(ROOT / "acapilot.nuspec")
 
 
-def test_nuspec_avoids_chocolatey_only_and_deprecated_elements():
+def test_nuspec_links_the_repository_and_avoids_chocolatey_only_elements():
     nuspec = (ROOT / "acapilot.nuspec").read_text(encoding="utf-8")
-    assert "<repository" not in nuspec, "Chocolatey warns CHCU0002 on <repository>"
+    # GitHub Packages connects a NuGet package to its repository (and its private access) through this element.
+    assert '<repository type="git" url="https://github.com/andetejas/acapilot" />' in nuspec
     assert "<packageSourceUrl" not in nuspec, "nuget pack rejects Chocolatey-only <packageSourceUrl>"
 
 

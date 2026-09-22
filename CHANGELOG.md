@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Releases also publish the package to the repository's private GitHub Packages feed, and check that Chocolatey can search and install from it (reported in the run summary; it does not block the release). The README explains the one-time developer setup.
+- Package metadata links the repository again (`repository` element), which GitHub Packages uses to keep the package private with the repository.
+
+- Distribution is internal only: the release workflow refuses to push to the public Chocolatey Community Repository or nuget.org, and the README says how to share acapilot inside the organization.
+
 ## 0.9.22
 
 - Fix the Chocolatey package's install script, which failed in Windows PowerShell 5.1 because of non-ASCII dashes (0.9.21 was stopped by the new install check before publishing). A test now keeps every PowerShell script ASCII-only and parseable.

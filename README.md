@@ -374,6 +374,30 @@ Pressing `U` with no update pending tells you which source it checked and the
 newest version it found there, so you can see at once whether the new package
 is missing from the folder.
 
+**Distribution is internal only.** acapilot is not published to the public
+Chocolatey Community Repository or nuget.org, and the release workflow refuses
+to push to either. Share it through a package folder (a network share works
+well for a team) or an internal NuGet/Chocolatey feed.
+
+**GitHub Packages (private feed, no extra server):** every release also
+publishes the package to this repository's GitHub Packages feed, which stays
+private because the repository is private. Each developer sets it up once, in
+an administrator PowerShell, with a GitHub personal access token (classic) that
+has only the `read:packages` scope:
+
+```powershell
+choco source add -n acapilot-github -s "https://nuget.pkg.github.com/andetejas/index.json" -u <github-user> -p <token>
+choco install acapilot -y --source acapilot-github
+```
+
+Chocolatey stores the token encrypted. Leave `update_source` empty (or set it
+to `'acapilot-github'`) and `U` finds new releases there. Do not use
+`dotnet nuget add source ... --store-password-in-clear-text` for this: it
+configures the .NET tools, not Chocolatey, and writes the token as plain text.
+Chocolatey's support for v3-only feeds such as GitHub Packages is checked by
+the release workflow on every release (see the run summary); if that check
+reports a problem, use a package folder or another internal feed instead.
+
 **Publishing to an internal feed automatically:** the release workflow pushes
 the `.nupkg` to your feed when the repository secrets `INTERNAL_FEED_URL`
 (the feed's NuGet push URL) and `INTERNAL_FEED_API_KEY` are set. Without them

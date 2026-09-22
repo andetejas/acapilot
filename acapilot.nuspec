@@ -7,6 +7,9 @@
     <title>ACA Pilot</title>
     <authors>andetejas</authors>
     <projectUrl>https://github.com/andetejas/acapilot</projectUrl>
+    <!-- Links the package to the (private) repository in GitHub Packages, so it inherits the repo's access.
+         Chocolatey only warns about this element (CHCU0002); nuget pack accepts it. -->
+    <repository type="git" url="https://github.com/andetejas/acapilot" />
     <!-- iconUrl left out on purpose: point this at an internal Nexus-hosted
          icon before publishing, or Chocolatey community-repo validation
          rules (not relevant for a private/internal feed) may complain. -->
