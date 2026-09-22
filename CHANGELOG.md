@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.22
+
 - Fix the Chocolatey package's install script, which failed in Windows PowerShell 5.1 because of non-ASCII dashes (0.9.21 was stopped by the new install check before publishing). A test now keeps every PowerShell script ASCII-only and parseable.
 - Package metadata: drop the `repository` element (Chocolatey warning CHCU0002) without adding Chocolatey-only elements that `nuget pack` rejects; `projectUrl` still links the repository.
 - Tests now validate the package against NuGet's own schema, run the whole release pipeline (package, zip, install) with stand-ins, and check that every module is in the executable build.
@@ -106,6 +108,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
