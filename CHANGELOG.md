@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix the Chocolatey package's install script, which failed in Windows PowerShell 5.1 because of non-ASCII dashes (0.9.21 was stopped by the new install check before publishing). A test now keeps every PowerShell script ASCII-only and parseable.
+- Package metadata: drop the `repository` element (Chocolatey warning CHCU0002) without adding Chocolatey-only elements that `nuget pack` rejects; `projectUrl` still links the repository.
+- Tests now validate the package against NuGet's own schema, run the whole release pipeline (package, zip, install) with stand-ins, and check that every module is in the executable build.
+
 ## 0.9.21
 
 - Releases now ship one zip, `acapilot-X.Y.Z-windows.zip` (with a `.sha256`), instead of a bare `acapilot.exe`. It contains the Chocolatey package, `install.ps1` and `INSTALL.txt`.

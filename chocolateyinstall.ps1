@@ -6,7 +6,7 @@ $installDir = Join-Path $env:ProgramData 'acapilot'
 $targetPath = Join-Path $installDir 'acapilot.exe'
 
 if (-not (Test-Path $exePath)) {
-    throw "acapilot.exe not found in $toolsDir — the package was built incorrectly."
+    throw "acapilot.exe not found in ${toolsDir}; the package was built incorrectly."
 }
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
@@ -20,4 +20,4 @@ if ($entries -notcontains $installDir) {
 
 Write-Host ""
 Write-Host "ACA Pilot installed. Run 'acapilot' to start." -ForegroundColor Green
-Write-Host "First run: make sure you're logged in with 'az login' — ACA Pilot uses your own Azure identity, not a shared service principal." -ForegroundColor Cyan
+Write-Host "First run: make sure you're logged in with 'az login'. ACA Pilot uses your own Azure identity, not a shared service principal." -ForegroundColor Cyan
