@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.23
+
 - Releases also publish the package to the repository's private GitHub Packages feed, and check that Chocolatey can search and install from it (reported in the run summary; it does not block the release). The README explains the one-time developer setup.
 - Package metadata links the repository again (`repository` element), which GitHub Packages uses to keep the package private with the repository.
 
@@ -113,6 +115,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
