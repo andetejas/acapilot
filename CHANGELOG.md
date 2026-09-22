@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.21
+
 - Releases now ship one zip, `acapilot-X.Y.Z-windows.zip` (with a `.sha256`), instead of a bare `acapilot.exe`. It contains the Chocolatey package, `install.ps1` and `INSTALL.txt`.
 - New `install.ps1`: asks where to keep acapilot packages (default `C:\packages\acapilot`, network shares work), copies the package there, registers it as Chocolatey source `acapilot-local`, installs or upgrades acapilot, and saves `update_source`. Falls back to a portable install without Chocolatey.
 - When `U` finds no package and no folder is configured, acapilot asks where the packages are kept and saves it to the config file.
@@ -100,6 +102,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
