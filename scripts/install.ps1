@@ -1,0 +1,179 @@
+<#
+.SYNOPSIS
+    Install or upgrade acapilot from the release zip, and set up the package folder used for updates.
+
+.DESCRIPTION
+    The release zip contains this script and acapilot.<version>.nupkg. The script:
+      1. asks where to keep acapilot packages (default C:\packages\acapilot, a network share works too),
+      2. copies the package there,
+      3. registers that folder as a Chocolatey source named "acapilot-local",
+      4. installs or upgrades acapilot from it with Chocolatey,
+      5. writes update_source to ~\.acapilot\config.toml so acapilot's U key checks the same folder.
+    Next time, run the script from the new release zip, or drop the new .nupkg into the folder and press U.
+
+    Without Chocolatey it offers a portable install into %LOCALAPPDATA%\Programs\acapilot instead.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\install.ps1
+.EXAMPLE
+    .\install.ps1 -PackageDir \\fileserver\tools\acapilot -Yes
+#>
+[CmdletBinding()]
+param(
+    # Where acapilot packages are kept. Asked for when not given.
+    [string]$PackageDir,
+    # Use defaults and do not ask questions.
+    [switch]$Yes,
+    # Install the exe without Chocolatey (no automatic upgrades).
+    [switch]$Portable,
+    # Chocolatey source name to register.
+    [string]$SourceName = 'acapilot-local'
+)
+
+$ErrorActionPreference = 'Stop'
+$DefaultDir = 'C:\packages\acapilot'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Write-Step([string]$text) { Write-Host "==> $text" -ForegroundColor Cyan }
+
+function Test-Admin {
+    if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') { return $true }
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-SafeFolder([string]$path) {
+    # Same rule as acapilot's update_source: no quotes or shell characters, and not an option.
+    return ($path -match '^[\w.:/\\@%+~=?&# -]+$') -and -not $path.StartsWith('-')
+}
+
+function Get-Package {
+    $packages = @(Get-ChildItem -LiteralPath $here -Filter 'acapilot.*.nupkg' -File)
+    if (-not $packages) { throw "No acapilot.*.nupkg next to this script in $here. Extract the whole zip first." }
+    $best = $packages | Sort-Object { [version]($_.BaseName -replace '^acapilot\.', '') } | Select-Object -Last 1
+    return [pscustomobject]@{ File = $best; Version = ($best.BaseName -replace '^acapilot\.', '') }
+}
+
+function Read-PackageDir {
+    $folder = Read-PackageDirRaw
+    if (-not (Test-SafeFolder $folder)) {
+        throw "The folder '$folder' contains characters acapilot cannot use (quotes, `$, ;, |, < or >). Choose another."
+    }
+    return $folder
+}
+
+function Read-PackageDirRaw {
+    if ($PackageDir) { return $PackageDir.Trim().Trim('"').TrimEnd('\') }
+    if ($Yes) { return $DefaultDir }
+    Write-Host ''
+    Write-Host 'Where should acapilot packages be stored?' -ForegroundColor Yellow
+    Write-Host '  acapilot looks in this folder for new versions. A shared network folder lets a whole team'
+    Write-Host '  upgrade from one place, for example \\fileserver\tools\acapilot.'
+    $answer = Read-Host "Folder [$DefaultDir]"
+    if ([string]::IsNullOrWhiteSpace($answer)) { return $DefaultDir }
+    return $answer.Trim().Trim('"').TrimEnd('\')
+}
+
+function Set-UpdateSource([string]$folder) {
+    # Write update_source into ~\.acapilot\config.toml, before any [table] so it stays a top-level key.
+    $configDir = Join-Path $HOME '.acapilot'
+    $config = Join-Path $configDir 'config.toml'
+    New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+    $line = "update_source = '$folder'"
+    $lines = @()
+    if (Test-Path -LiteralPath $config) { $lines = @(Get-Content -LiteralPath $config) }
+    $index = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[') { break }
+        if ($lines[$i] -match '^\s*update_source\s*=') { $index = $i; break }
+    }
+    if ($index -ge 0) {
+        $lines[$index] = $line
+    } else {
+        $table = [array]::FindIndex([string[]]$lines, [Predicate[string]]{ param($l) $l -match '^\s*\[' })
+        if ($table -lt 0) { $lines += $line } else {
+            $before = if ($table -gt 0) { $lines[0..($table - 1)] } else { @() }
+            $lines = @($before) + $line + '' + $lines[$table..($lines.Count - 1)]
+        }
+    }
+    # UTF-8 without a byte-order mark: Windows PowerShell's "-Encoding utf8" adds one, which TOML readers reject.
+    [IO.File]::WriteAllLines($config, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
+    return $config
+}
+
+function Install-Portable($package) {
+    $target = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'acapilot'
+    Write-Step "Portable install into $target"
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("acapilot-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Force -Path $tmp, $target | Out-Null
+    try {
+        # A .nupkg is a zip file; the executable is in its tools folder.
+        $zip = Join-Path $tmp 'package.zip'
+        Copy-Item -LiteralPath $package.File.FullName -Destination $zip
+        Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+        Copy-Item -LiteralPath (Join-Path (Join-Path $tmp 'tools') 'acapilot.exe') -Destination (Join-Path $target 'acapilot.exe') -Force
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($userPath -split ';') -notcontains $target) {
+        [Environment]::SetEnvironmentVariable('Path', (@($userPath, $target) | Where-Object { $_ }) -join ';', 'User')
+        Write-Host "Added $target to your PATH. Open a new terminal to use it."
+    }
+    Write-Host ''
+    Write-Host "acapilot $($package.Version) installed (portable)." -ForegroundColor Green
+    Write-Host 'Portable copies do not upgrade themselves: run install.ps1 from the next release zip to upgrade.'
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+$package = Get-Package
+Write-Host "acapilot $($package.Version) installer" -ForegroundColor Green
+
+$choco = Get-Command choco -ErrorAction SilentlyContinue
+if ($Portable -or -not $choco) {
+    if (-not $choco -and -not $Portable) {
+        Write-Host 'Chocolatey (choco) was not found. With Chocolatey, acapilot can upgrade itself with the U key.'
+        Write-Host 'Install it from https://chocolatey.org/install, then run this script again, or continue portable.'
+        if (-not $Yes -and (Read-Host 'Continue with a portable install? [y/N]') -notmatch '^(y|yes)$') { exit 1 }
+    }
+    Install-Portable $package
+    exit 0
+}
+
+if (-not (Test-Admin)) {
+    # Chocolatey installs into ProgramData and edits the machine PATH, which needs an elevated window.
+    Write-Step 'Administrator rights are needed; opening an elevated window (UAC prompt)...'
+    $folder = Read-PackageDir
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"",
+                 '-PackageDir', "`"$folder`"", '-SourceName', $SourceName, '-Yes')
+    $process = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru
+    if ($process.ExitCode -eq 0) {
+        # config.toml belongs to the person who ran the script, not the elevated account.
+        Write-Host "Update folder saved to $(Set-UpdateSource $folder)"
+    }
+    exit $process.ExitCode
+}
+
+$folder = Read-PackageDir
+
+Write-Step "Package folder: $folder"
+New-Item -ItemType Directory -Force -Path $folder | Out-Null
+$destination = [IO.Path]::GetFullPath((Join-Path $folder $package.File.Name))
+if ($destination -ne $package.File.FullName) {
+    Copy-Item -LiteralPath $package.File.FullName -Destination $destination -Force
+}
+
+Write-Step "Registering the folder as Chocolatey source '$SourceName'"
+& $choco.Source source remove --name="$SourceName" --limit-output 2>$null | Out-Null
+& $choco.Source source add --name="$SourceName" --source="$folder" --priority=1 --limit-output
+if ($LASTEXITCODE -ne 0) { throw "choco source add failed (exit code $LASTEXITCODE)." }
+
+Write-Step "Installing or upgrading acapilot $($package.Version)"
+& $choco.Source upgrade acapilot -y --source="$folder" --version="$($package.Version)" --no-progress
+if ($LASTEXITCODE -ne 0) { throw "choco upgrade failed (exit code $LASTEXITCODE)." }
+
+Write-Host "Update folder saved to $(Set-UpdateSource $folder)"
+Write-Host ''
+Write-Host "acapilot $($package.Version) is installed. Run 'acapilot' in a new terminal." -ForegroundColor Green
+Write-Host "To upgrade later: put the new acapilot.X.Y.Z.nupkg in $folder and press U in acapilot,"
+Write-Host 'or run install.ps1 from the new release zip.'

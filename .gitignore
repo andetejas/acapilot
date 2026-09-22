@@ -6,3 +6,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+artifacts/
+.nuget-staging/
+.release-staging/

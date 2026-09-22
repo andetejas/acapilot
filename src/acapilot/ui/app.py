@@ -56,7 +56,7 @@ class Acapilot(App):
     #ctrs {{ height: auto; max-height: 10; }}
     #ctr_scroll {{ height: 1fr; margin-top: 1; }}
     #raw {{ height: 1fr; }}
-    ConfirmScreen, HelpScreen {{ align: center middle; }}
+    ConfirmScreen, HelpScreen, PackageFolderScreen {{ align: center middle; }}
     #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
     #help {{ width: 88; height: 80%; padding: 1 2; border: round {C_BORDER}; background: $surface; }}
     """
@@ -133,7 +133,6 @@ class Acapilot(App):
         say = lambda *a, **kw: self.call_from_thread(self.notify, *a, **kw)  # noqa: E731
         source = self.config.update_source
         where = updates.describe_source(source)
-        config_file = self.config.path or "~/.acapilot/config.toml"
         if manual:
             say(f"Checking {where} for a new version…", timeout=4)
         result = updates.lookup(source)
@@ -153,16 +152,34 @@ class Acapilot(App):
             elif result.error:
                 self.notify(f"Could not check {where} for updates: {result.error}", severity="error", timeout=12)
             elif not result.latest:
-                self.notify(f"No acapilot package was found in {where}.\n"
-                            f"Set update_source in {config_file} to your internal feed URL or package folder, "
-                            "for example  update_source = \"C:\\packages\\acapilot\"",
-                            severity="warning", timeout=20)
+                reason = (f"No acapilot package was found in {where}. Put the acapilot .nupkg from the release "
+                          "zip in that folder (or run install.ps1), or choose another folder:"
+                          if source else "No update folder is set up yet.")
+                self.ask_package_folder(reason)
             else:
                 self.notify(f"You are on the latest version ({__version__}). "
                             f"Newest in {where}: {result.latest}.\n"
                             "If a newer release exists on GitHub, its .nupkg has not been added to that source yet.",
                             timeout=12)
         self.call_from_thread(apply)
+
+    def ask_package_folder(self, reason: str = "") -> None:
+        """Ask where packages are kept, save it as update_source in the config file, and check again."""
+        from .. import config as config_mod
+        from .modals import PackageFolderScreen
+
+        def chosen(folder: str | None) -> None:
+            if not folder:
+                return
+            try:
+                path = config_mod.set_value("update_source", folder, self.config.path or None)
+            except (OSError, ValueError) as exc:
+                self.notify(f"Could not save the folder: {exc}", severity="error", timeout=12)
+                return
+            self.config.update_source, self.config.path = folder, path
+            self.notify(f"Saved update_source = '{folder}' in {path}.", timeout=8)
+            self.check_for_updates(manual=True)
+        self.push_screen(PackageFolderScreen(self.config.update_source, reason), chosen)
 
     def upgrade(self) -> None:
         """U: install the pending update, or check for one if none is known yet."""

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Releases now ship one zip, `acapilot-X.Y.Z-windows.zip` (with a `.sha256`), instead of a bare `acapilot.exe`. It contains the Chocolatey package, `install.ps1` and `INSTALL.txt`.
+- New `install.ps1`: asks where to keep acapilot packages (default `C:\packages\acapilot`, network shares work), copies the package there, registers it as Chocolatey source `acapilot-local`, installs or upgrades acapilot, and saves `update_source`. Falls back to a portable install without Chocolatey.
+- When `U` finds no package and no folder is configured, acapilot asks where the packages are kept and saves it to the config file.
+- The config file is read even when saved with a byte-order mark (Notepad, Windows PowerShell).
+- Every pull request now builds the release zip and installs it with Chocolatey on Windows, so packaging problems are caught before merging; releases run the same check before publishing.
+- The update hint now shows a Windows folder in single quotes (`update_source = 'C:\packages\acapilot'`); the double-quoted example it showed before made the config file unreadable.
+
 ## 0.9.20
 
 - Fix update checks for installs from a local package folder: `update_source` now accepts Windows folder and network paths (for example `C:\packages`), which were rejected before.

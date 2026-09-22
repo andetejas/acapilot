@@ -57,6 +57,18 @@ jobs:
           $version = $env:RELEASE_VERSION.TrimStart('v')
           .\scripts\package-nuget.ps1 -Version $version
 
+      - name: Build release zip
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: .\scripts\package-release.ps1 -Version $env:RELEASE_VERSION.TrimStart('v')
+
+      - name: Install smoke test (real Chocolatey install from the zip)
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: .\scripts\test-install.ps1 -Version $env:RELEASE_VERSION.TrimStart('v')
+
       - name: Publish to internal Chocolatey feed (optional)
         # Set repository secrets INTERNAL_FEED_URL (the feed's NuGet push URL) and INTERNAL_FEED_API_KEY to
         # enable. Without them this step only logs that it was skipped, so releases keep working.
@@ -80,10 +92,12 @@ jobs:
         with:
           generate_release_notes: false
           body: |
-            This release contains the production Windows executable and NuGet package.
+            Download `acapilot-<version>-windows.zip`, extract it and run `install.ps1`; it asks where to
+            keep acapilot packages and sets up upgrades with the U key. See INSTALL.txt in the zip.
+            `.sha256` holds the checksum of the zip.
 
             See [CHANGELOG.md](https://github.com/andetejas/acapilot/blob/main/CHANGELOG.md)
             for user-facing changes. The assets are built from the tagged commit on `main`.
           files: |
-            dist/acapilot.exe
-            artifacts/acapilot.*.nupkg
+            artifacts/acapilot-*-windows.zip
+            artifacts/acapilot-*-windows.zip.sha256

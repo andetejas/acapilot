@@ -67,3 +67,25 @@ def test_auth_actions_are_mutually_exclusive():
     assert build_parser().parse_args(["--logout"]).logout
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--login", "--logout"])
+
+
+def test_set_value_adds_replaces_and_keeps_tables(tmp_path):
+    path = str(tmp_path / "c.toml")
+    config_mod.set_value("update_source", r"C:\packages\acapilot", path)
+    assert config_mod.load(path).update_source == r"C:\packages\acapilot"
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write('\n[theme]\nlabel = "#ff0000"\n')
+    config_mod.set_value("update_source", r"\\server\share", path)
+    text = open(path, encoding="utf-8").read()
+    assert text.count("update_source") == 1 and text.index("update_source") < text.index("[theme]")
+    cfg = config_mod.load(path)
+    assert cfg.update_source == r"\\server\share" and cfg.theme == {"label": "#ff0000"} and not cfg.note
+    with pytest.raises(ValueError):
+        config_mod.set_value("update_source", "it's", path)
+
+
+def test_config_with_a_byte_order_mark_is_read(tmp_path):
+    path = tmp_path / "bom.toml"
+    path.write_bytes("\ufeffrefresh = 45\nupdate_source = 'C:\\pkgs'\n".encode("utf-8"))
+    cfg = config_mod.load(str(path))
+    assert cfg.refresh == 45 and cfg.update_source == "C:\\pkgs" and not cfg.note

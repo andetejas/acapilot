@@ -76,7 +76,8 @@ def load(path: str | None = None) -> Config:
         return cfg
     try:
         with open(cfg.path, "rb") as fh:
-            data = tomllib.load(fh)
+            # utf-8-sig: Notepad and Windows PowerShell often save UTF-8 with a byte-order mark.
+            data = tomllib.loads(fh.read().decode("utf-8-sig"))
     except Exception as exc:
         cfg.note = f"config file could not be read ({exc})"
         return cfg
@@ -126,4 +127,34 @@ def write_sample(path: str | None = None) -> str:
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(SAMPLE)
+    return path
+
+
+def set_value(key: str, value: str, path: str | None = None) -> str:
+    """Set one top-level string setting in the config file, keeping everything else. Returns the file path.
+
+    The value is written as a TOML literal string ('...') so Windows paths keep their backslashes. It is placed
+    before the first [table], because a key written after [theme] would belong to that table.
+    """
+    if "'" in value or "\n" in value:
+        raise ValueError("the value cannot contain single quotes or line breaks")
+    path = path or default_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    lines: list[str] = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8-sig") as fh:
+            lines = fh.read().splitlines()
+    new_line = f"{key} = '{value}'"
+    first_table = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+    for i in range(first_table):
+        if lines[i].split("=", 1)[0].strip() == key:
+            lines[i] = new_line
+            break
+    else:
+        insert = lines[:first_table]
+        while insert and not insert[-1].strip():
+            insert.pop()
+        lines = insert + [new_line] + ([""] if first_table < len(lines) else []) + lines[first_table:]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
     return path

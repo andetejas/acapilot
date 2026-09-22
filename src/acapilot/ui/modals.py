@@ -142,3 +142,42 @@ class ContextScreen(ModalScreen[str | None]):
 
     def action_focus_search(self) -> None:
         self.query_one("#subscription-search", Input).focus()
+
+
+class PackageFolderScreen(ModalScreen[str | None]):
+    """Ask where acapilot packages are kept (a folder, network share or feed URL)."""
+
+    DEFAULT = r"C:\packages\acapilot"
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, current: str = "", reason: str = "") -> None:
+        super().__init__()
+        self.current, self.reason = current, reason
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(Text("Where are acapilot packages kept?", style=f"bold {C_LABEL}"))
+            if self.reason:
+                yield Static(Text(self.reason, style="yellow"))
+            yield Static(Text("The folder that holds acapilot.X.Y.Z.nupkg files (install.ps1 puts them there), a "
+                             "network share such as \\\\fileserver\\tools\\acapilot, or your feed URL. "
+                             "acapilot checks it for new versions when you press U.", style="dim"))
+            yield Input(value=self.current or self.DEFAULT, id="package-folder")
+            yield Static("", id="package-folder-error")
+            yield Label(Text("enter save   esc cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self.query_one("#package-folder", Input).focus()
+
+    @on(Input.Submitted, "#package-folder")
+    def save(self, event: Input.Submitted) -> None:
+        from ..updates import valid_source
+        value = event.value.strip().strip('"').rstrip("\\")
+        if not value or not valid_source(value) or "'" in value:
+            self.query_one("#package-folder-error", Static).update(
+                Text("That is not a usable folder or URL (no quotes, $, ;, | or < >).", style="red"))
+            return
+        self.dismiss(value)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)

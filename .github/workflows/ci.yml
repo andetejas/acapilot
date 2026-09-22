@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,3 +25,27 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest --cov=acapilot --cov-report=term-missing
+
+  package:
+    # Builds the Windows release zip exactly like a release and installs it with Chocolatey,
+    # so packaging or installer problems show up in the pull request, not after merging.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build executable
+        shell: pwsh
+        run: |
+          python -m pip install -e . pyinstaller
+          pyinstaller acapilot.spec --noconfirm --clean
+      - uses: NuGet/setup-nuget@v2
+      - name: Build package and zip, then install it
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content -Raw src/acapilot/__init__.py), '__version__\s*=\s*"([^"]+)"').Groups[1].Value
+          .\scripts\package-nuget.ps1 -Version $version
+          .\scripts\package-release.ps1 -Version $version
+          .\scripts\test-install.ps1 -Version $version

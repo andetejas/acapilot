@@ -16,45 +16,50 @@ switching to the Azure portal.
 - An Azure identity with access to the subscriptions and resource groups you want to inspect
 - Windows Terminal on Windows; PowerShell, Command Prompt, or a modern terminal on other platforms
 
-## Use the latest Windows release
+## Install on Windows
 
-1. Download `acapilot.exe` from the [latest release](https://github.com/andetejas/acapilot/releases/latest).
-2. Put it in a directory on `PATH`, or run it with its full path.
-3. Confirm Azure CLI is installed:
+Each release has one download: `acapilot-X.Y.Z-windows.zip`, with a
+`.sha256` checksum next to it. The zip holds the Chocolatey package
+(`acapilot.X.Y.Z.nupkg`, which contains `acapilot.exe`), `install.ps1` and
+`INSTALL.txt`.
 
-   ```powershell
-   az --version
-   ```
-
-4. Sign in:
-
-   ```powershell
-   acapilot --login
-   ```
-
-5. Start the application:
+1. Download the zip from the [latest release](https://github.com/andetejas/acapilot/releases/latest)
+   and extract it (right-click → **Extract All**).
+2. In the extracted folder, run:
 
    ```powershell
-   acapilot
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
 
-The executable may trigger a SmartScreen “Unknown publisher” warning until it
-has an organization code signature. Verify the download came from this
-repository before choosing **More info → Run anyway**.
+3. When asked **Where should acapilot packages be stored?**, press Enter for
+   `C:\packages\acapilot`, or type another folder. A shared folder such as
+   `\\fileserver\tools\acapilot` lets a whole team upgrade from one place.
+   Approve the administrator (UAC) prompt.
 
-### Chocolatey package
+The installer copies the package into that folder, registers the folder as
+the Chocolatey source `acapilot-local`, installs acapilot into
+`C:\ProgramData\acapilot` (on the machine `PATH`), and writes
+`update_source` to `~\.acapilot\config.toml` so `U` checks the same folder.
+Unattended: `.\install.ps1 -PackageDir \\fileserver\tools\acapilot -Yes`.
 
-The release `.nupkg` is also structured as a Chocolatey package. Install it
-from an internal Chocolatey source or a local package directory:
+Without Chocolatey, the installer offers a portable install into
+`%LOCALAPPDATA%\Programs\acapilot` (on your user `PATH`). Portable copies are
+upgraded by running `install.ps1` from the next release zip.
+
+Then check Azure CLI, sign in, and start:
 
 ```powershell
-choco install acapilot --source="C:\path\to\packages" -y
+az --version
+acapilot --login
+acapilot
 ```
 
-The package copies the executable to `C:\ProgramData\acapilot`, adds that
-directory to the machine `PATH`, and disables Chocolatey’s unsigned shim.
-Uninstalling removes the executable and the PATH entry; it does not remove
-Azure CLI credentials or `~\.acapilot\config.toml`.
+The executable may trigger a SmartScreen “Unknown publisher” warning until it
+has an organization code signature. Verify the download against the `.sha256`
+file (`Get-FileHash .\acapilot-X.Y.Z-windows.zip`) before running it.
+
+Uninstall with `choco uninstall acapilot -y`: it removes the executable and the
+PATH entry, but keeps your Azure CLI login and `~\.acapilot\config.toml`.
 
 ## Run locally from a clone
 
@@ -287,7 +292,10 @@ Supporting files:
 
 - `pyproject.toml` — package metadata, dependencies, test and lint settings.
 - `entry_point.py` and `acapilot.spec` — PyInstaller executable build.
-- `scripts/package-nuget.ps1` and `acapilot.nuspec` — NuGet packaging.
+- `scripts/package-nuget.ps1` and `acapilot.nuspec` — NuGet/Chocolatey package.
+- `scripts/package-release.ps1` — the release zip and checksum.
+- `scripts/install.ps1` — installer shipped in the zip (asks for the package folder).
+- `scripts/test-install.ps1` — installs the zip with Chocolatey in CI and checks it.
 - `chocolateyinstall.ps1` and `chocolateyuninstall.ps1` — Chocolatey install and cleanup.
 - `.github/workflows/ci.yml` — matrix tests and lint.
 - `.github/workflows/release.yml` — Windows executable and NuGet release.
@@ -318,9 +326,12 @@ Merges to `main` automatically:
 1. Move the current `Unreleased` notes under the next patch version and reset `Unreleased`.
 2. Increment the patch version.
 3. Create an annotated `vX.Y.Z` tag.
-4. Build and test the Windows executable.
-5. Run the executable `--version` smoke test against the tag.
-6. Publish `acapilot.exe` and `acapilot.X.Y.Z.nupkg`.
+4. Build and test the Windows executable, and check its `--version`.
+5. Build `acapilot.X.Y.Z.nupkg` and the release zip with `install.ps1`.
+6. Install the zip on the Windows build agent with Chocolatey and check the
+   installed version (the same test runs on every pull request).
+7. Publish `acapilot-X.Y.Z-windows.zip` and its `.sha256`, and push the
+   package to your internal feed when that is configured.
 
 See [GitHub Releases](https://github.com/andetejas/acapilot/releases) for
 downloads and [CHANGELOG.md](CHANGELOG.md) for user-facing changes.
@@ -348,19 +359,20 @@ check_updates = true                # set false to turn the startup check off
 update_source = "internal-feed"     # Chocolatey source name, feed URL, or package folder
 ```
 
-**Installed from a package folder?** If you installed with
-`choco install acapilot --source="C:\path\to\packages"`, Chocolatey does not
-remember that folder, so acapilot cannot see new versions until you tell it
-where to look. Add the folder to `~\.acapilot\config.toml`:
+**Package folder:** `install.ps1` sets this up for you. To upgrade later, put
+the new `acapilot.X.Y.Z.nupkg` (from the release zip) into the package folder
+and press `U`, or run `install.ps1` from the new zip. If `U` finds no package
+and no folder is configured, acapilot asks where the packages are kept and
+saves your answer as `update_source`. To set it by hand, use single quotes so
+the backslashes are kept:
 
 ```toml
-update_source = "C:\\path\\to\\packages"
+update_source = 'C:\packages\acapilot'
 ```
 
-Then put each new release's `acapilot.X.Y.Z.nupkg` (from GitHub Releases)
-into that folder. Pressing `U` with no update pending tells you which source it
-checked and the newest version it found there, so you can see at once whether
-the new package is missing from the source.
+Pressing `U` with no update pending tells you which source it checked and the
+newest version it found there, so you can see at once whether the new package
+is missing from the folder.
 
 **Publishing to an internal feed automatically:** the release workflow pushes
 the `.nupkg` to your feed when the repository secrets `INTERNAL_FEED_URL`
@@ -370,20 +382,18 @@ that step is skipped.
 `--no-update-check` and `--update-source` do the same from the command line.
 The check needs the `choco` command on `PATH` and does nothing without it.
 Copies that were not installed by Chocolatey (a source checkout or a portable
-`.exe`) do not upgrade themselves; `U` copies the upgrade command to the
+install) do not upgrade themselves; `U` copies the upgrade command to the
 clipboard instead. A failed check is silent at startup and never blocks the app.
 
 ### Upgrading on Windows
 
-You do not need to download the executable for every run. Download it only
-when upgrading to a new release:
-
-- **Portable executable:** replace the old `acapilot.exe` with the new
-  release asset. Close acapilot first, then run `acapilot --version` to verify.
-- **Chocolatey:** press `U` in acapilot when it reports a new version, or run
-  `choco upgrade acapilot -y` yourself. Chocolatey replaces the
+- **Installed with install.ps1 (Chocolatey):** put the new `.nupkg` in the
+  package folder and press `U` when acapilot reports the new version, or run
+  `install.ps1` from the new release zip. Chocolatey replaces the
   installed executable and preserves your Azure CLI login and
   `~\.acapilot\config.toml`.
+- **Portable install:** close acapilot and run `install.ps1` from the new
+  release zip.
 - **Local source checkout:** activate the existing virtual environment and
   run `git pull`, then `python -m pip install -e ".[dev]"`. No executable
   rebuild is needed.
@@ -398,8 +408,8 @@ For every versioned release:
       aligned with the current source and workflow.
 - [ ] Check every README workflow/path link against the repository.
 - [ ] Verify `acapilot --version` matches the tag.
-- [ ] Verify the release contains both `acapilot.exe` and
-      `acapilot.X.Y.Z.nupkg`.
+- [ ] Verify the release contains `acapilot-X.Y.Z-windows.zip` and its
+      `.sha256`, and that the install smoke test passed.
 - [ ] Confirm the release notes link to the changelog and contain no PR-only
       implementation summary.
 
