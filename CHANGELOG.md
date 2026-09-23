@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.25
+
 - Cleaner main screen: the header takes 4 lines instead of 9, and the key hints fit on one line at the bottom (`?` lists them all).
 - A preview panel under the app list shows the selected app's environment and type, region, URL, active revisions, deployment time and the top "why is it failing" finding; `v` hides it.
 - Search is always visible (`/`), and filter pills for **Status**, **Environment type** (Express, Workload profiles, Consumption only) and **Region** open with `f`, like the Container Apps portal; `F` clears them.
@@ -135,6 +137,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
