@@ -6,7 +6,7 @@ import threading
 import pytest
 import requests
 
-from acapilot.azure import AzureClient, AzureError, _error_text
+from acapilot.azure import AdaptiveGate, AzureClient, AzureError, ThrottledError, _error_text
 
 
 class FakeResponse:
@@ -102,17 +102,48 @@ def test_identity_never_raises():
 
 
 def test_parallel_setting_controls_concurrent_calls():
-    assert AzureClient(max_concurrency=12)._request_gate._value == 12
-    assert AzureClient(max_concurrency=0)._request_gate._value == 1
-    assert AzureClient(max_concurrency=99)._request_gate._value == 32
-    assert AzureClient()._request_gate._value == 4
+    assert AzureClient(max_concurrency=12)._request_gate.limit == 12
+    assert AzureClient(max_concurrency=0)._request_gate.limit == 1
+    assert AzureClient(max_concurrency=99)._request_gate.limit == 32
+    assert AzureClient()._request_gate.limit == 4
 
 
 def test_backoff_sleeps_without_holding_a_slot(monkeypatch):
     az = client([FakeResponse(503), FakeResponse(200, {"ok": True})])
-    az._request_gate = threading.BoundedSemaphore(2)
+    az._request_gate = AdaptiveGate(2)
     az._cooldown_lock, az._throttle_until = threading.Lock(), 0.0
-    free_during_sleep = []
-    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: free_during_sleep.append(az._request_gate._value))
+    busy_during_sleep = []
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: busy_during_sleep.append(az._request_gate.active))
     assert az._call("GET", "https://arm/x").json() == {"ok": True}
-    assert free_during_sleep == [2]
+    assert busy_during_sleep == [0]
+
+
+def test_adaptive_gate_halves_on_throttling_and_recovers():
+    gate = AdaptiveGate(8)
+    gate.throttled()
+    assert gate.limit == 4
+    for _ in range(3):
+        gate.throttled()
+    assert gate.limit == 1, "never below one call at a time"
+    for _ in range(AdaptiveGate.GROW_AFTER):
+        gate.succeeded()
+    assert gate.limit == 2
+    for _ in range(AdaptiveGate.GROW_AFTER * 20):
+        gate.succeeded()
+    assert gate.limit == 8, "grows back, but never past the configured --parallel"
+
+
+def test_persistent_429_raises_throttled_error_and_narrows_the_gate(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = client([FakeResponse(429, headers={"Retry-After": "1"}) for _ in range(4)])
+    az._request_gate = AdaptiveGate(8)
+    with pytest.raises(ThrottledError):
+        az._call("GET", "https://arm/x")
+    assert az.throttled == 4 and az._request_gate.limit == 1 and az.throttled_recently()
+
+
+def test_low_remaining_reads_header_slows_down_before_429(monkeypatch):
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    az = client([FakeResponse(200, {"ok": True}, headers={"x-ms-ratelimit-remaining-subscription-reads": "3"})])
+    az._call("GET", "https://arm/x")
+    assert az._throttle_until > 0 and az.throttled_recently()

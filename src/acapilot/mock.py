@@ -175,6 +175,29 @@ class MockAzure:
     def restart_revision(self, app_id, revision):
         time.sleep(0.2)
 
+    def system_stream(self, app, tail=50, on_status=None):
+        closed = threading.Event()
+        scenario = self.scenario.get(app.id, "up")
+        events = [("Normal", "ReplicaScheduled", f"Replica '{app.latest}-7f9c0' has been scheduled"),
+                  ("Normal", "PullingImage", f"Pulling image '{app.image}'"),
+                  ("Normal", "ContainerStarted", f"Started container '{app.name}'")]
+        if scenario == "unhealthy":
+            events += [("Warning", "ProbeFailed", "Probe of StartUp failed with status code: 503"),
+                       ("Warning", "ContainerTerminated",
+                        "Container 'app' was terminated with exit code '137' (OOMKilled)")]
+        events.append(("Normal", "RevisionReady", "Revision ready"))
+
+        def lines():
+            n = 0
+            while not closed.is_set():
+                kind, reason, msg = events[n % len(events)]
+                n += 1
+                yield json.dumps({"TimeStamp": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%S}Z", "Type": kind,
+                                  "ContainerAppName": app.name, "RevisionName": app.latest,
+                                  "ReplicaName": f"{app.latest}-7f9c0", "Reason": reason, "Msg": msg})
+                closed.wait(0.6)
+        return lines(), closed.set, "mock (system)"
+
     def log_stream(self, app, revision, replica, container, tail=200, on_status=None):
         closed = threading.Event()
 
@@ -198,6 +221,7 @@ class MockAzure:
                 msg = samples[n % len(samples)]
                 n += 1
                 stamp = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%S}Z"
-                yield json.dumps({"TimeStamp": stamp, "Log": msg})
+                stream = "stderr" if msg.startswith(("ERROR", "java.", "\tat ", "fail:")) else "stdout"
+                yield json.dumps({"TimeStamp": stamp, "Log": msg, "Stream": stream})
                 closed.wait(0.15)
         return lines(), closed.set, "mock"

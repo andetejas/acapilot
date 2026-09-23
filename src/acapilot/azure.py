@@ -24,6 +24,52 @@ class AzureError(Exception):
     pass
 
 
+class AdaptiveGate:
+    """Limits concurrent Azure calls. Halves the limit on throttling (429), grows it back slowly on success."""
+
+    GROW_AFTER = 20  # successful calls before one more parallel slot is allowed again
+
+    def __init__(self, limit: int) -> None:
+        self.max = max(1, min(int(limit), 32))
+        self.limit = self.max
+        self.active = 0
+        self._ok = 0
+        self._cond = threading.Condition()
+
+    def __enter__(self):
+        with self._cond:
+            while self.active >= self.limit:
+                self._cond.wait()
+            self.active += 1
+        return self
+
+    def __exit__(self, *exc) -> None:
+        with self._cond:
+            self.active -= 1
+            self._cond.notify()
+
+    def throttled(self) -> None:
+        with self._cond:
+            self.limit, self._ok = max(1, self.limit // 2), 0
+
+    def succeeded(self) -> None:
+        with self._cond:
+            self._ok += 1
+            if self._ok >= self.GROW_AFTER and self.limit < self.max:
+                self.limit, self._ok = self.limit + 1, 0
+                self._cond.notify()
+
+
+class ThrottledError(AzureError):
+    """Azure kept answering 429 Too Many Requests after every retry."""
+
+
+# Headers where ARM and Resource Graph report how many reads are left before throttling starts.
+QUOTA_HEADERS = ("x-ms-ratelimit-remaining-subscription-reads", "x-ms-ratelimit-remaining-tenant-reads",
+                 "x-ms-user-quota-remaining")
+QUOTA_LOW = 25  # below this many remaining reads, slow down before Azure starts refusing
+
+
 def _error_text(resp) -> str:
     try:
         err = resp.json().get("error", {})
@@ -45,7 +91,7 @@ class AzureClient:
         self._lock = threading.Lock()
         self._subscriptions_lock = threading.Lock()
         self._subscriptions_cache: tuple[float, list[dict]] | None = None
-        self._request_gate = threading.BoundedSemaphore(max(1, min(int(max_concurrency), 32)))
+        self._request_gate = AdaptiveGate(max_concurrency)
         self._cooldown_lock = threading.Lock()
         self._throttle_until = 0.0
         self._http = requests.Session()
@@ -84,11 +130,32 @@ class AzureClient:
 
     def _ensure_throttle_state(self) -> None:
         if not hasattr(self, "_request_gate"):
-            self._request_gate = threading.BoundedSemaphore(4)
+            self._request_gate = AdaptiveGate(4)
         if not hasattr(self, "_cooldown_lock"):
             self._cooldown_lock = threading.Lock()
         if not hasattr(self, "_throttle_until"):
             self._throttle_until = 0.0
+        if not hasattr(self, "last_throttled"):
+            self.last_throttled = 0.0
+
+    def throttled_recently(self, window: float = 120.0) -> bool:
+        """True when Azure answered 429, or the read quota ran low, within the last `window` seconds."""
+        self._ensure_throttle_state()
+        return bool(self.last_throttled) and time.monotonic() - self.last_throttled < window
+
+    def _note_quota(self, resp) -> None:
+        """Pause all calls briefly when Azure says the read quota is nearly used up, before it returns 429."""
+        remaining = []
+        for name in QUOTA_HEADERS:
+            try:
+                remaining.append(int(resp.headers.get(name)))
+            except (TypeError, ValueError):
+                pass
+        if remaining and min(remaining) < QUOTA_LOW:
+            pause = min(1.0 + (QUOTA_LOW - min(remaining)) * 0.4, 10.0)
+            with self._cooldown_lock:
+                self._throttle_until = max(self._throttle_until, time.monotonic() + pause)
+            self.last_throttled = time.monotonic()
 
     def _throttle_pause(self) -> None:
         self._ensure_throttle_state()
@@ -117,17 +184,22 @@ class AzureClient:
                 else:
                     log_call(method, url, resp.status_code, time.time() - started,
                              resp.headers.get("x-ms-request-id", ""))
+                    self._note_quota(resp)
+                    if resp.status_code == 429:
+                        self.throttled += 1
+                        self.last_throttled = time.monotonic()
+                        self._request_gate.throttled()   # fewer parallel calls until Azure recovers
                     if resp.status_code in self.RETRY_CODES and attempt < retries:
                         if resp.status_code == 429:
-                            self.throttled += 1
                             delay = self._retry_after(resp, attempt)
                             with self._cooldown_lock:
                                 self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
                         else:
                             delay = min(2 ** attempt, 8) + random.uniform(0.0, 0.25)
                     elif resp.status_code >= 400:
-                        raise AzureError(_error_text(resp))
+                        raise (ThrottledError if resp.status_code == 429 else AzureError)(_error_text(resp))
                     else:
+                        self._request_gate.succeeded()
                         return resp
             if attempt < retries:
                 # Sleep after leaving the gate so a request that is backing off does not hold a slot.
@@ -253,6 +325,33 @@ class AzureClient:
                 errors.append(f"az CLI: {exc}")
         raise AzureError(" | ".join(errors) or "no log source available")
 
+    def system_stream(self, app: AppInfo, tail: int = 50, on_status=None):
+        """Follow Azure's system events for an app (scaling, image pulls, probes, restarts).
+
+        Returns (line iterator, close function, source description), like log_stream.
+        """
+        status = on_status or (lambda msg: None)
+        errors: list[str] = []
+        if self.log_mode in ("auto", "rest"):
+            try:
+                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                for label, url in self._event_urls(app):
+                    try:
+                        lines, close = self._open_rest_stream(self._http, url, token, "", tail, "json")
+                        return lines, close, label
+                    except AzureError as exc:
+                        errors.append(f"{label}: {exc}")
+            except AzureError as exc:
+                errors.append(f"auth token: {exc}")
+        if self.log_mode in ("auto", "az"):
+            status("system events: trying az containerapp logs show --type system…")
+            try:
+                lines, close = self._az_stream(app, "", "", "", tail, kind="system")
+                return lines, close, "az CLI (system)"
+            except AzureError as exc:
+                errors.append(f"az CLI: {exc}")
+        raise AzureError(" | ".join(errors) or "no system event source available")
+
     # ---- one-off reads (no follow) for the diagnosis screen ----------------------------
     def recent_logs(self, app: AppInfo, kind: str = "system", revision: str = "", replica: str = "",
                     container: str = "", tail: int = 100, max_lines: int = 400) -> list[str]:
@@ -353,7 +452,8 @@ class AzureClient:
         params.setdefault("follow", "true")
         params.setdefault("tailLines", str(tail))
         params.setdefault("output", fmt)
-        params.setdefault("container", container)
+        if container:
+            params.setdefault("container", container)
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         where = f"{parts.netloc}{parts.path}"
         try:
@@ -382,13 +482,15 @@ class AzureClient:
         return lines(), resp.close
 
     @staticmethod
-    def _az_stream(app: AppInfo, revision: str, replica: str, container: str, tail: int):
+    def _az_stream(app: AppInfo, revision: str, replica: str, container: str, tail: int, kind: str = "console"):
         az = shutil.which("az")
         if not az:
             raise AzureError("az CLI not found on PATH")
-        cmd = [az, "containerapp", "logs", "show", "-n", app.name, "-g", app.rg,
-               "--subscription", app.sub, "--revision", revision, "--replica", replica,
-               "--container", container, "--follow", "--tail", str(min(tail, 300)), "--format", "json"]
+        cmd = [az, "containerapp", "logs", "show", "-n", app.name, "-g", app.rg, "--subscription", app.sub,
+               "--type", "system" if kind == "system" else "console",
+               "--follow", "--tail", str(min(tail, 300)), "--format", "json"]
+        if kind != "system":
+            cmd += ["--revision", revision, "--replica", replica, "--container", container]
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW

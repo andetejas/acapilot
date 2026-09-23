@@ -111,6 +111,7 @@ class AppScreen(K9sScreen):
         az, a, call = self.app.az, self.target, self.app.call_from_thread
         try:
             a.apply_revisions(az.revisions(a.id))
+            a.checked_at, a.stale = time.monotonic(), False
         except Exception as exc:
             a.status, a.error = "UNKNOWN", str(exc)
             call(self._render_info)

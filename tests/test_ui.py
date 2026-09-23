@@ -212,7 +212,41 @@ def test_log_markers_are_shown_but_never_copied():
     from acapilot.models import AppInfo
     target = AppInfo("id", "app", "dev", "rg", "sub", "loc", "", "", "", "", "", "")
     screen = LogScreen(target, "rev", "replica", "ctr")
-    screen.history.extend([(Text("hello"), "info"), (Text("── MARK ──"), "marker"), (Text("boom"), "error")])
+    screen.history.extend([(Text("hello"), "info", "app"), (Text("── MARK ──"), "marker", "app"),
+                           (Text("boom"), "error", "app"), (Text("Pulling image"), "info", "system")])
     assert "MARK" not in screen._visible_text() and "hello" in screen._visible_text()
+    screen.sources = "system"
+    assert screen._visible_text() == "Pulling image" and screen._visible("marker")
+    screen.sources = "all"
     screen.errors_only = True
     assert screen._visible("marker") and not screen._visible("info")
+
+
+def test_logs_show_app_and_system_lines_with_badges():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            table = app.screen.query_one("#apps", DataTable)
+            table.move_cursor(row=next(i for i in range(table.row_count) if str(table.get_row_at(i)[0]) == "UNHEALTHY"))
+            await pilot.press("l")
+            await pilot.pause(3.0)
+            screen = app.screen
+            assert isinstance(screen, LogScreen)
+            plains = [t.plain for t, _, _ in screen.history]
+            assert any(p.startswith(" App   OUT ") for p in plains)
+            assert any(p.startswith(" App   ERR ") for p in plains), "stderr lines carry ERR"
+            assert any(p.startswith("System STS ") and "ProbeFailed" in p for p in plains)
+            assert {s for _, _, s in screen.history} == {"app", "system"}
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            assert screen.sources == "app"
+            log = screen.query_one("#log", Log)
+            assert log.lines and not any(line.startswith("System") for line in log.lines)
+            await pilot.press("a")
+            await pilot.pause(0.3)
+            assert screen.sources == "system"
+            assert log.lines and all(line.startswith("System") for line in log.lines)
+            await pilot.press("a")
+            assert screen.sources == "all"
+    run(scenario)

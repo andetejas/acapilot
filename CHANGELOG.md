@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Far fewer Azure calls, to stop HTTP 429 throttling: revisions are re-read only for new or changed apps, every minute for apps with a problem, and every `status_refresh` seconds (default 300) for healthy ones, instead of every app on every refresh (about 10x fewer calls on large subscriptions). `r` still re-reads everything.
+- When Azure throttles, acapilot halves its parallel calls and grows them back slowly, keeps the last known status instead of showing UNKNOWN, and says so in the status bar.
+- The adaptive refresh interval now really slows the refresh when Azure is slow (it only showed a message before).
+- Smoother screen: status updates and log lines are drawn in batches, only the visible log view is updated, and the logo, pet and clock no longer redraw when hidden or after the start-up animation.
+
+- Logs show the app's output and Azure's system events (scaling, image pulls, probes, restarts) in one view. Each line is tagged **App** or **System** and **OUT**, **ERR** or **STS**, as in the Container Apps portal; `a` switches between both, app only and system only.
+
 ## 0.9.23
 
 - Releases also publish the package to the repository's private GitHub Packages feed, and check that Chocolatey can search and install from it (reported in the run summary; it does not block the release). The README explains the one-time developer setup.

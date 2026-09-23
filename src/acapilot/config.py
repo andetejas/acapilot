@@ -12,6 +12,7 @@ Everything is optional. Command line flags always win over the file.
     read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
     show_secrets = true         # allow revealing secret values at all
     check_updates = true        # look for a newer version on the Chocolatey feed at startup
+    status_refresh = 300        # seconds before an unchanged, healthy app's revisions are read again
     update_source = ""          # Chocolatey source name or URL (default: your configured sources)
 
     [theme]
@@ -48,6 +49,7 @@ class Config:
     read_only: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ONLY))
     show_secrets: bool = True
     check_updates: bool = True
+    status_refresh: int = 300
     update_source: str = ""
     theme: dict = field(default_factory=dict)
     path: str = ""
@@ -93,6 +95,7 @@ def load(path: str | None = None) -> Config:
         cfg.read_only = [str(x) for x in data["read_only"]]
     cfg.show_secrets = bool(data.get("show_secrets", cfg.show_secrets))
     cfg.check_updates = bool(data.get("check_updates", cfg.check_updates))
+    cfg.status_refresh = max(60, int(data.get("status_refresh", cfg.status_refresh)))
     cfg.update_source = str(data.get("update_source", cfg.update_source))
     cfg.theme = dict(data.get("theme", {}))
     return cfg
@@ -110,6 +113,9 @@ logs = "auto"            # auto | rest | az
 ca_bundle = ""
 read_only = ["*prd*", "*prod*"]
 show_secrets = true
+# Seconds before an unchanged, healthy app's revisions are read again (minimum 60).
+# The app list itself still refreshes every `refresh` seconds from one Resource Graph query.
+status_refresh = 300
 # Startup check for a newer version, using Chocolatey and your internal feed.
 check_updates = true
 # Chocolatey source name or URL of the internal feed; empty uses your configured sources.

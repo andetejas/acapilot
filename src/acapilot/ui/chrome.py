@@ -53,6 +53,8 @@ class Pet(Static):
         self.set_interval(0.25, self._tick)
 
     def _tick(self) -> None:
+        if self.screen is not self.app.screen:
+            return  # the pet on a screen underneath is not visible; don't redraw it
         frames, color = self._STATES[self.state]
         eyes, mouth = frames[self._frame % len(frames)]
         self._frame += 1
@@ -109,7 +111,7 @@ class AnimatedBranding(Static):
             return
         app._branding_played = True
         self._frame = 0
-        self.set_interval(0.2, self._tick)
+        self._animation = self.set_interval(0.2, self._tick)
         self.set_timer(1.6, self._finish)
         self._tick()
 
@@ -123,6 +125,7 @@ class AnimatedBranding(Static):
             self.update(render_logo(self.app.alert))
 
     def _finish(self) -> None:
+        self._animation.stop()   # the flourish plays once; before, this timer redrew the logo 5x a second forever
         self.update(render_logo(self.app.alert))
 
 
@@ -147,6 +150,8 @@ class Crumbs(Static):
         self._draw()
 
     def _draw(self) -> None:
+        if self.screen is not self.app.screen:
+            return
         t = Text()
         for i, crumb in enumerate(self._crumbs):
             last = i == len(self._crumbs) - 1

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import time
+import zlib
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -68,6 +70,8 @@ class AppsScreen(K9sScreen):
         self._status_dirty = False
         self.last_loaded = ""
         self.sub_ids: list[str] | None = None
+        self._updates: deque[AppInfo] = deque()   # filled by worker threads, drained on the UI thread
+        self._last_load = 0.0
 
     def compose(self) -> ComposeResult:
         yield from self.chrome()
@@ -87,8 +91,9 @@ class AppsScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
         self.set_frame("apps", "all", 0)
+        self._last_load = time.monotonic()
         self.load()
-        self.set_interval(self.app.refresh_secs, self._tick)
+        self.set_interval(2.0, self._tick)   # checks the (adaptive) refresh interval, see _loaded
         self.set_interval(0.4, self._flush)
 
     def on_screen_resume(self) -> None:
@@ -96,7 +101,9 @@ class AppsScreen(K9sScreen):
         self.set_crumbs(self.CRUMBS)
 
     def _tick(self) -> None:
-        if self.app.screen is self and self.pending == 0:
+        due = time.monotonic() - self._last_load >= self.app.refresh_secs
+        if due and self.app.screen is self and self.pending == 0:
+            self._last_load = time.monotonic()
             self.load()
 
     # ---- data loading
@@ -106,21 +113,60 @@ class AppsScreen(K9sScreen):
             return [a for a in self.all_apps if a.env == self.env_choice]
         return list(self.all_apps)
 
+    PROBLEM_REFRESH = 60  # seconds between revision reads for apps that are not UP or IDLE
+
+    def _plan_status_reads(self, refresh_all: bool = False) -> tuple[list[AppInfo], list[AppInfo]]:
+        """Which apps need their revisions read now: (must, optional).
+
+        One call per app per refresh is what drives Azure into 429 on large subscriptions, so revisions are read
+        only when the list shows a change, the status is unknown, or the last read is old enough. Healthy apps
+        are re-read every `status_refresh` seconds, spread over time; apps with a problem every minute.
+        """
+        now = time.monotonic()
+        max_age = max(60, int(getattr(self.app.config, "status_refresh", 300)))
+        must, optional = [], []
+        for a in self._status_targets():
+            if refresh_all or a.status == PENDING or not a.checked_at:
+                must.append(a)
+                continue
+            if a.status in OK_STATES and not a.stale:
+                jitter = 0.8 + 0.4 * (zlib.crc32(a.id.encode()) % 1000) / 1000  # spreads re-reads over time
+                limit = max_age * jitter
+            else:
+                limit = self.PROBLEM_REFRESH
+            if now - a.checked_at >= limit:
+                optional.append(a)
+        optional.sort(key=lambda a: a.checked_at)
+        return must, optional
+
     @work(thread=True, exclusive=True, group="status", exit_on_error=False)
     def fetch_statuses(self, refresh_all: bool = False) -> None:
         az, call = self.app.az, self.app.call_from_thread
-        targets = [a for a in self._status_targets() if refresh_all or a.status == PENDING]
+        must, optional = self._plan_status_reads(refresh_all)
+        throttled = getattr(az, "throttled_recently", lambda *a: False)
+        if optional and throttled(60):
+            optional = []  # Azure is refusing calls: keep the last known status and read it later
+        targets = must + optional
         if not targets:
             call(self._loaded, 0.0)
             return
         call(self._set_pending, len(targets))
+        optional_ids = {a.id for a in optional}
 
         def fetch(app: AppInfo) -> None:
+            if app.id in optional_ids and throttled(15):
+                self._updates.append(app)   # skipped this round; counts as done for the progress bar
+                return
             try:
                 app.apply_revisions(az.revisions(app.id))
+                app.checked_at, app.stale = time.monotonic(), False
             except Exception as exc:
-                app.status, app.error = "UNKNOWN", str(exc)
-            call(self._app_updated, app)
+                if app.status in (PENDING, "UNKNOWN"):
+                    app.status, app.error = "UNKNOWN", str(exc)
+                else:  # keep the last known status, marked as older, instead of flipping to UNKNOWN
+                    app.stale, app.error = True, str(exc)
+                app.checked_at = time.monotonic()
+            self._updates.append(app)
 
         started = time.time()
         with ThreadPoolExecutor(max_workers=self.app.parallel) as pool:
@@ -132,7 +178,7 @@ class AppsScreen(K9sScreen):
         self._update_statusbar()
 
     @work(thread=True, exclusive=True, group="apps", exit_on_error=False)
-    def load(self) -> None:
+    def load(self, force: bool = False) -> None:
         az = self.app.az
         call = self.app.call_from_thread
         call(self.app._pet_react, "working", 60.0)
@@ -157,9 +203,12 @@ class AppsScreen(K9sScreen):
             if a.id in previous:
                 old = previous[a.id]
                 a.status, a.replicas, a.revisions, a.error = old.status, old.replicas, old.revisions, old.error
+                a.stale = old.stale
+                # unchanged in the list -> the revisions read so far still counts; changed -> read again now
+                a.checked_at = old.checked_at if old.fingerprint == a.fingerprint else 0.0
         call(self._set_apps, apps)
         call(self.app._pet_react, "success")
-        call(self.fetch_statuses, True)
+        call(self.fetch_statuses, force)
 
     def _set_apps(self, apps: list[AppInfo]) -> None:
         self.all_apps, self.by_id = apps, {a.id: a for a in apps}
@@ -168,6 +217,11 @@ class AppsScreen(K9sScreen):
             self.env_choice = next((e for e in self.envs if self.env_hint in e.lower()), "")
             self.env_hint = ""
         self._rebuild()
+
+    def _drain_updates(self) -> None:
+        """Apply the status results the worker threads queued, in one go on the UI thread."""
+        while self._updates:
+            self._app_updated(self._updates.popleft())
 
     def _app_updated(self, app: AppInfo) -> None:
         self.pending = max(self.pending - 1, 0)
@@ -181,6 +235,7 @@ class AppsScreen(K9sScreen):
         self._status_dirty = True
 
     def _flush(self) -> None:
+        self._drain_updates()
         if self._dirty:
             self._dirty = False
             self._rebuild()
@@ -190,6 +245,7 @@ class AppsScreen(K9sScreen):
         self._status_dirty = False
 
     def _loaded(self, seconds: float = 0.0) -> None:
+        self._drain_updates()
         self.pending = 0
         self.last_loaded = datetime.now().strftime("%H:%M:%S")
         # if Azure needed longer than the refresh interval, slow down instead of piling up calls
@@ -216,7 +272,10 @@ class AppsScreen(K9sScreen):
     @staticmethod
     def _cells(a: AppInfo):
         deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
-        detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
+        if a.stale:
+            detail = Text("last known status; Azure was busy", style="yellow")
+        else:
+            detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
         image = short_image(a.image) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
         return (Text(a.status, style=STYLE.get(a.status, "")), a.env, a.name,
                 PENDING if a.replicas is None else str(a.replicas), image,
@@ -283,6 +342,9 @@ class AppsScreen(K9sScreen):
             bar.append(f" {counts[status]} ", style="bold")
             bar.append(status, style=STYLE.get(status, ""))
             bar.append("  ")
+        throttled = getattr(self.app.az, "throttled_recently", None)
+        if throttled and throttled(120):
+            bar.append("  Azure is throttling requests: slowing down ", style="bold yellow")
         if self.pending:
             bar.append(f"  checking revisions… {self.pending} left", style="dim")
         elif self.last_loaded:
@@ -449,7 +511,9 @@ class AppsScreen(K9sScreen):
             self.app.notify("Showing all apps", timeout=3)
 
     def action_reload(self) -> None:
-        self.load()
+        """r: read every app's revisions now, not only the changed or stale ones."""
+        self._last_load = time.monotonic()
+        self.load(force=True)
 
     def action_portal(self) -> None:
         if app := self._selected():

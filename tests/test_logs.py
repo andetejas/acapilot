@@ -68,3 +68,23 @@ def test_tabs_expand_so_columns_line_up():
 def test_timestamps_are_compact(timestamp, expected):
     text, _ = LogStyler().style(json.dumps({"TimeStamp": timestamp, "Log": "INFO ready"}))
     assert text.plain == f"{expected} INFO ready"
+
+
+def test_stream_badges_and_event_styling():
+    from acapilot.logs import badge, split_badge, style_event
+    styler = LogStyler()
+    styler.style(json.dumps({"TimeStamp": "2026-09-23T07:55:28Z", "Log": "boom", "Stream": "stderr"}))
+    assert styler.stream == "ERR"
+    text, _ = styler.style("2026-09-23T07:55:28Z stdout F INFO ready")
+    assert styler.stream == "OUT" and text.plain.endswith("INFO ready")
+    styler.style("2026-09-23T07:55:28Z stderr F oops")
+    assert styler.stream == "ERR"
+    assert badge("system", "STS").plain == "System STS " and badge("app", "OUT").plain == " App   OUT "
+    assert split_badge("System STS Pulling image") == ("system", "STS", 11)
+    assert split_badge("plain line") == ("", "", 0)
+    event = json.dumps({"TimeStamp": "2026-09-23T07:55:28Z", "Type": "Warning", "Reason": "ProbeFailed",
+                        "Msg": "Probe of StartUp failed", "ReplicaName": "r1"})
+    text, level = style_event(event)
+    assert text.plain == "2026-09-23 07:55:28 ProbeFailed: Probe of StartUp failed  [r1]" and level == "error"
+    assert style_event(json.dumps({"Type": "Normal", "Reason": "RevisionReady", "Msg": "ok"}))[1] == "info"
+    assert style_event(json.dumps({"Type": "Warning", "Reason": "ScaleDelayed", "Msg": "slow"}))[1] == "warn"

@@ -44,6 +44,71 @@ _JSON_LEVEL_KEYS = ("level", "lvl", "severity", "loglevel", "levelname", "@l", "
 LEVEL_STYLE = {"error": "red", "warn": "yellow"}
 
 
+# Source and stream badges at the start of every log line, like the Container Apps portal:
+#   "System STS …"  Azure platform event   "  App  OUT …"  container stdout   "  App  ERR …"  stderr
+SOURCE_LABEL = {"app": "App", "system": "System"}
+SOURCE_STYLE = {"app": "bold black on #4fd1c5", "system": "bold white on #8b5cf6"}
+KIND_STYLE = {"OUT": "bold black on #7ee787", "ERR": "bold white on #ff6b6b", "STS": "bold black on #b9c0c7"}
+BADGE_WIDTH = 11  # 6 for the source, a space, 3 for the stream, a space
+
+
+def badge(source: str, kind: str) -> Text:
+    """The coloured prefix for one line: source (App/System) and stream (OUT/ERR/STS)."""
+    t = Text()
+    t.append(f"{SOURCE_LABEL.get(source, 'App'):^6}", style=SOURCE_STYLE.get(source, ""))
+    t.append(" ")
+    t.append(kind if kind in KIND_STYLE else "OUT", style=KIND_STYLE.get(kind, KIND_STYLE["OUT"]))
+    t.append(" ")
+    return t
+
+
+def split_badge(plain: str) -> tuple[str, str, int]:
+    """(source, kind, width) of a badge at the start of a plain line, or ("", "", 0) when there is none."""
+    label, kind = plain[:6].strip(), plain[7:10]
+    source = next((k for k, v in SOURCE_LABEL.items() if v == label), "")
+    if source and kind in KIND_STYLE and plain[6:7] == " " and plain[10:11] == " ":
+        return source, kind, BADGE_WIDTH
+    return "", "", 0
+
+
+_CRI = re.compile(r"^(stdout|stderr) [FP] ")
+_EVENT_ERROR = re.compile(r"fail|back-?off|killed|crash|error|unhealthy", re.I)
+
+
+def style_event(raw: str) -> tuple[Text, str]:
+    """A system event line (JSON with TimeStamp/Type/Reason/Msg) as display text and a level."""
+    line = (raw or "").strip()
+    ts, reason, msg, kind, replica = "", "", line, "", ""
+    if line.startswith("{"):
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            ts = str(obj.get("TimeStamp") or obj.get("timestamp") or "")
+            reason = str(obj.get("Reason") or "")
+            msg = str(obj.get("Msg") or obj.get("Message") or obj.get("Log") or "")
+            kind = str(obj.get("Type") or "")
+            replica = str(obj.get("ReplicaName") or "")
+    body = ": ".join(x for x in (reason, _ANSI.sub("", msg)) if x) or line
+    if replica:
+        body += f"  [{replica}]"
+    if _EVENT_ERROR.search(f"{reason} {msg}"):
+        level = "error"
+    elif kind.lower() == "warning":
+        level = "warn"
+    else:
+        level = "info"
+    text = Text()
+    if ts:
+        text.append(format_timestamp(ts) + " ", style="dim")
+    colour = LEVEL_STYLE.get(level, "")
+    text.append(body, style=colour)
+    if reason and colour:
+        text.stylize(f"bold {colour}", len(text.plain) - len(body), len(text.plain) - len(body) + len(reason))
+    return text, level
+
+
 def format_timestamp(value: str) -> str:
     """Render stream timestamps in a compact, consistent local-log format."""
     value = str(value or "").strip()
@@ -80,20 +145,25 @@ class LogStyler:
 
     def __init__(self) -> None:
         self.in_error = False
+        self.stream = "OUT"   # OUT (stdout) or ERR (stderr) for the line styled last
 
     def style(self, raw: str) -> tuple[Text, str]:
         line = raw.rstrip("\r\n")
-        ts, msg = "", line
+        ts, msg, stream = "", line, ""
         if line.lstrip().startswith("{"):  # ACA stream format: {"TimeStamp": ..., "Log": ...}
             try:
                 obj = json.loads(line)
                 if isinstance(obj, dict) and "Log" in obj:
                     ts, msg = str(obj.get("TimeStamp") or ""), str(obj.get("Log") or "")
+                    stream = str(obj.get("Stream") or obj.get("stream") or "")
             except ValueError:
                 pass
         msg = _ANSI.sub("", msg.rstrip("\r\n"))
         if not ts and (m := _TS.match(msg)):
             ts, msg = m.group(1), msg[m.end():]
+        if m := _CRI.match(msg):  # container runtime format: "<time> stdout F message"
+            stream, msg = m.group(1), msg[m.end():]
+        self.stream = "ERR" if stream.lower() in ("stderr", "err") else "OUT"
 
         level, span = self._detect(msg)
         if level != "error" and self.in_error and _STACK.match(msg):
@@ -153,10 +223,14 @@ class LevelHighlighter(Highlighter):
 
     def highlight(self, text: Text) -> None:
         plain = text.plain
-        ts = _TS.match(plain)
-        start = ts.end() if ts else 0
+        source, kind, offset = split_badge(plain)
+        if offset:
+            text.stylize(SOURCE_STYLE[source], 0, 6)
+            text.stylize(KIND_STYLE[kind], 7, 10)
+        ts = _TS.match(plain[offset:])
+        start = offset + (ts.end() if ts else 0)
         if ts:
-            text.stylize("dim", 0, start)
+            text.stylize("dim", offset, start)
         style = self.styles.get(plain)
         if not style:
             return

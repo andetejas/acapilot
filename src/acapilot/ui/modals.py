@@ -37,7 +37,8 @@ class HelpScreen(ModalScreen):
                       ("s", "show / hide secret values"), ("y", "copy selected value"),
                       ("r", "refresh"), ("esc", "back"))),
         ("Logs", (("drag + ctrl+c", "select and copy lines"), ("y", "copy all visible lines"),
-                  ("s", "save to file"), ("m", "insert a stream marker"), ("e", "errors only"),
+                  ("s", "save to file"), ("m", "insert a stream marker"),
+                  ("a", "app output + system events / app only / system only"), ("e", "errors only"),
                   ("w", "wrap long lines"),
                   ("f", "follow on/off"), ("c", "clear"), ("esc", "back"))),
     )

@@ -27,6 +27,13 @@ class AppInfo:
     replicas: int | None = None
     revisions: list = field(default_factory=list)
     error: str = ""
+    checked_at: float = 0.0   # time.monotonic() of the last successful revisions read
+    stale: bool = False       # the last read failed (for example throttled), so the status shown is older
+
+    @property
+    def fingerprint(self) -> tuple[str, str, str, str]:
+        """What Resource Graph tells us about the app; when it changes, the revisions must be read again."""
+        return (self.prov, self.running, self.latest, self.ready)
 
     @classmethod
     def from_graph(cls, r: dict) -> AppInfo:

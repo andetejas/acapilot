@@ -155,7 +155,7 @@ The application opens on the **Apps** screen.
 | `x`, `X` | Shell in a new terminal or this terminal |
 | `L`, `K` | Login or logout |
 | `U` | Check for a new version, or install the one that was found |
-| `r` | Refresh |
+| `r` | Refresh now: re-read every app's revisions |
 | `?` | Help |
 | `q` | Quit |
 
@@ -194,11 +194,17 @@ In the log screen:
 | `y` | Copy visible log lines |
 | `s` | Save visible lines to `./acapilot-logs/` |
 | `m` | Insert a visual marker while tailing |
+| `a` | Cycle app output + system events / app only / system only |
 | `e` | Toggle errors-only view |
 | `w` | Toggle wrapped view |
 | `f` | Pause or resume following |
 | `c` | Clear the displayed history |
 | `Esc` | Stop the stream and return |
+
+The log screen streams the container's output and Azure's system events for the
+app together. Every line starts with its source, **App** or **System**, and its
+stream: **OUT** (stdout), **ERR** (stderr) or **STS** (status and platform
+events), like the Container Apps portal. Copied and saved lines keep these tags.
 
 Log timestamps are normalized to `YYYY-MM-DD HH:MM:SS`. The REST log endpoint
 is attempted first; if Azure or the local certificate trust chain rejects it,
@@ -259,7 +265,14 @@ Generate and edit a configuration file:
 acapilot --write-config
 ```
 
-The file supports `env`, `subscriptions`, `refresh`, `parallel`, `logs`,
+The list refreshes every `refresh` seconds from one Resource Graph query. To stay
+clear of Azure throttling (HTTP 429), an app's revisions are read again only when
+the list shows a change, every minute for apps with a problem, and every
+`status_refresh` seconds (default 300) for healthy apps, spread over time. When
+Azure throttles anyway, acapilot runs fewer calls in parallel, keeps showing the
+last known status (marked in the NOTE column) and says so in the status bar.
+
+The file supports `env`, `subscriptions`, `refresh`, `status_refresh`, `parallel`, `logs`,
 `ca_bundle`, `exec`, `shell`, `read_only`, `show_secrets`, `check_updates`,
 `update_source`, and `theme`.
 Command-line options override file values. Production-like environments
