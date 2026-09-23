@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.24
+
 - Far fewer Azure calls, to stop HTTP 429 throttling: revisions are re-read only for new or changed apps, every minute for apps with a problem, and every `status_refresh` seconds (default 300) for healthy ones, instead of every app on every refresh (about 10x fewer calls on large subscriptions). `r` still re-reads everything.
 - When Azure throttles, acapilot halves its parallel calls and grows them back slowly, keeps the last known status instead of showing UNKNOWN, and says so in the status bar.
 - The adaptive refresh interval now really slows the refresh when Azure is slow (it only showed a message before).
@@ -122,6 +124,7 @@
 ## 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
