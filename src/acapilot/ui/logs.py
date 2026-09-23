@@ -18,7 +18,7 @@ from textual.widgets import Log, RichLog, Static
 from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..logs import LEVEL_STYLE, LevelHighlighter, LogStyler, badge, style_event
 from ..models import AppInfo
-from .chrome import Crumbs, K9sScreen
+from .chrome import K9sScreen
 
 
 class LogScreen(K9sScreen):
@@ -65,7 +65,7 @@ class LogScreen(K9sScreen):
             yield Log(id="log", highlight=True, max_lines=10000, auto_scroll=True)
             yield RichLog(id="wrapped", wrap=True, max_lines=10000, auto_scroll=True)
         yield Static(id="crumbs")
-        yield Crumbs(id="crumbs-bar")
+        yield from self.footer()
 
     def on_mount(self) -> None:
         self.query_one("#log", Log).highlighter = self.highlighter

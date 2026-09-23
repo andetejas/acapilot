@@ -64,10 +64,20 @@ class ThrottledError(AzureError):
     """Azure kept answering 429 Too Many Requests after every retry."""
 
 
-# Headers where ARM and Resource Graph report how many reads are left before throttling starts.
-QUOTA_HEADERS = ("x-ms-ratelimit-remaining-subscription-reads", "x-ms-ratelimit-remaining-tenant-reads",
-                 "x-ms-user-quota-remaining")
-QUOTA_LOW = 25  # below this many remaining reads, slow down before Azure starts refusing
+# Headers where ARM reports how many reads are left before throttling starts.
+ARM_QUOTA_HEADERS = ("x-ms-ratelimit-remaining-subscription-reads", "x-ms-ratelimit-remaining-tenant-reads")
+QUOTA_LOW = 25  # below this many remaining ARM reads, slow down before Azure starts refusing
+# Resource Graph has its own, much smaller quota: 15 queries per 5-second window per user. It reports what is left
+# in x-ms-user-quota-remaining and when the window resets in x-ms-user-quota-resets-after (hh:mm:ss).
+GRAPH_QUOTA_HEADER, GRAPH_RESET_HEADER = "x-ms-user-quota-remaining", "x-ms-user-quota-resets-after"
+
+
+def _seconds(hhmmss: str | None) -> float:
+    try:
+        h, m, s = (float(x) for x in str(hhmmss).split(":"))
+        return h * 3600 + m * 60 + s
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _error_text(resp) -> str:
@@ -144,18 +154,29 @@ class AzureClient:
         return bool(self.last_throttled) and time.monotonic() - self.last_throttled < window
 
     def _note_quota(self, resp) -> None:
-        """Pause all calls briefly when Azure says the read quota is nearly used up, before it returns 429."""
+        """Pause calls briefly when Azure says a quota is nearly used up, before it starts answering 429.
+
+        This is normal pacing, not throttling: it never sets last_throttled (only a real 429 does).
+        """
+        headers = getattr(resp, "headers", None) or {}
+        pause = 0.0
         remaining = []
-        for name in QUOTA_HEADERS:
+        for name in ARM_QUOTA_HEADERS:
             try:
-                remaining.append(int(resp.headers.get(name)))
+                remaining.append(int(headers.get(name)))
             except (TypeError, ValueError):
                 pass
         if remaining and min(remaining) < QUOTA_LOW:
             pause = min(1.0 + (QUOTA_LOW - min(remaining)) * 0.4, 10.0)
+        try:
+            graph_left = int(headers.get(GRAPH_QUOTA_HEADER))
+        except (TypeError, ValueError):
+            graph_left = None
+        if graph_left is not None and graph_left <= 1:  # window used up: wait for it to reset
+            pause = max(pause, min(_seconds(headers.get(GRAPH_RESET_HEADER)) or 1.0, 5.0))
+        if pause:
             with self._cooldown_lock:
                 self._throttle_until = max(self._throttle_until, time.monotonic() + pause)
-            self.last_throttled = time.monotonic()
 
     def _throttle_pause(self) -> None:
         self._ensure_throttle_state()

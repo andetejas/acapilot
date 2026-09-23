@@ -25,10 +25,13 @@ class MockAzure:
                 app_id = f"/subscriptions/0000-mock/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{name}"
                 latest, ready = f"{name}--v{i + 1}", f"{name}--v{i}" if s == "revfail" else f"{name}--v{i + 1}"
                 self.rows.append({"id": app_id, "name": name, "env": env, "resourceGroup": rg,
-                                  "subscriptionId": "0000-mock", "location": "germanywestcentral",
+                                  "subscriptionId": "0000-mock",
+                                  "location": "westeurope" if env.endswith("uat") else "germanywestcentral",
                                   "prov": "Failed" if s == "failed" else "Succeeded", "running": "Running",
                                   "latest": latest, "ready": ready, "fqdn": f"{name}.mock.azurecontainerapps.io",
-                                  "eventStream": "mock", "image": self._image(name, i), "containerCount": 1})
+                                  "eventStream": "mock", "image": self._image(name, i), "containerCount": 1,
+                                  "envType": {"dev": "Workload profiles", "qa": "Consumption only",
+                                              "uat": "Express"}[env.rsplit("-", 1)[1]]})
                 reps = {"up": 2, "idle": 0, "revfail": 1, "unhealthy": 1, "failed": 0}[s]
                 self.revs[app_id] = [{"name": ready, "properties": {
                     "template": self._template(name, i),

@@ -22,6 +22,7 @@ class AppInfo:
     fqdn: str
     event_stream: str
     image: str = ""
+    env_type: str = ""      # Express, Workload profiles or Consumption only ("" when unknown)
     container_count: int = 0
     status: str = PENDING
     replicas: int | None = None
@@ -41,7 +42,7 @@ class AppInfo:
         return cls(id=g("id"), name=g("name"), env=g("env") or "-", rg=g("resourceGroup"),
                    sub=g("subscriptionId"), location=g("location"), prov=g("prov"),
                    running=g("running"), latest=g("latest"), ready=g("ready"),
-                   fqdn=g("fqdn"), event_stream=g("eventStream"), image=g("image"),
+                   fqdn=g("fqdn"), event_stream=g("eventStream"), image=g("image"), env_type=g("envType"),
                    container_count=int(r.get("containerCount") or 0))
 
     @property

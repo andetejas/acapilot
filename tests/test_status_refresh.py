@@ -89,5 +89,5 @@ def test_throttling_keeps_the_last_known_status():
             await pilot.pause(1.5)
             assert az.revision_calls == calls, "optional re-reads are skipped while Azure throttles"
             assert {a.id: a.status for a in screen.all_apps} == before
-            assert "throttling" in str(screen.query_one("#statusbar").render())
+            assert "Azure throttled" in str(screen.query_one("#statusbar").render())
     run(scenario)

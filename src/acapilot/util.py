@@ -45,9 +45,25 @@ def now_ist() -> datetime:
 
 
 def deployed_text(ts: str | None) -> str:
-    """Azure UTC timestamp -> '2026-09-10 13:30 (11d)' in IST, or '-' when unknown."""
+    """Azure UTC timestamp -> '1d ago · 22 Sep 11:14' (time in IST), or '-' when unknown."""
     m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", ts or "")
     if not m:
         return "-"
     moment = datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc).astimezone(IST)
-    return f"{moment:%Y-%m-%d %H:%M} ({age(ts)})"
+    return f"{age(ts) + ' ago':>7} · {moment:%d %b %H:%M}"
+
+
+def image_tag(image: str | None, app_name: str = "") -> str:
+    """acr.io/team/ms-billing-service:1.0.3 -> 1.0.3 when the repository is named like the app, else repo:tag."""
+    short = short_image(image)
+    repo, sep, tag = short.rpartition(":")
+    if sep and app_name and repo == app_name:
+        return tag
+    return short
+
+
+def rev_suffix(revision: str | None, app_name: str) -> str:
+    """ms-billing-service--0000123 -> --0000123: the part that differs between an app's revisions."""
+    revision = revision or "-"
+    prefix = f"{app_name}--"
+    return revision[len(app_name):] if app_name and revision.startswith(prefix) else revision

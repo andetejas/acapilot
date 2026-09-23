@@ -65,3 +65,10 @@ def test_from_graph_reads_image_and_env():
                             "subscriptionId": "sub", "image": "acr.io/team/svc:1.2.3",
                             "containerCount": 2})
     assert (a.image, a.container_count, a.env) == ("acr.io/team/svc:1.2.3", 2, "dev")
+
+
+def test_revision_suffix_drops_the_app_name():
+    from acapilot.util import rev_suffix
+    assert rev_suffix("ms-billing-service--0000123", "ms-billing-service") == "--0000123"
+    assert rev_suffix("other--1", "ms-billing-service") == "other--1"
+    assert rev_suffix("", "x") == "-"

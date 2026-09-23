@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Cleaner main screen: the header takes 4 lines instead of 9, and the key hints fit on one line at the bottom (`?` lists them all).
+- A preview panel under the app list shows the selected app's environment and type, region, URL, active revisions, deployment time and the top "why is it failing" finding; `v` hides it.
+- Search is always visible (`/`), and filter pills for **Status**, **Environment type** (Express, Workload profiles, Consumption only) and **Region** open with `f`, like the Container Apps portal; `F` clears them.
+- The ENVIRONMENT column is hidden while one environment is selected.
+- Every status has a symbol (● UP, ◌ DEPLOYING, ▲ REV-FAIL, ✖ FAILED, …) and DEPLOYING has its own colour.
+- The IMAGE column became TAG (`1.0.109849`), and DEPLOYED reads `1d ago · 22 Sep 11:14`.
+
+- Fix a false "Azure is throttling" warning and 5-second freezes: Resource Graph's normal quota (15 queries per 5 seconds) was mistaken for near-throttling, pausing every Azure call after each list refresh. Now acapilot waits only when that window is actually used up, and warns only after a real HTTP 429.
+- The status bar shows when the list was updated, the refresh interval, how many apps and subscriptions are in view and how many Azure calls were made; a short warning appears only after real throttling.
+- Problems no longer counts apps that are deploying (shown separately), the IMAGE column fits full tags, and the app screen shows revision suffixes (for example `--0000123`) instead of two truncated names.
+
 ## 0.9.24
 
 - Far fewer Azure calls, to stop HTTP 429 throttling: revisions are re-read only for new or changed apps, every minute for apps with a problem, and every `status_refresh` seconds (default 300) for healthy ones, instead of every app on every refresh (about 10x fewer calls on large subscriptions). `r` still re-reads everything.

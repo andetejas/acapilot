@@ -146,4 +146,20 @@ def test_low_remaining_reads_header_slows_down_before_429(monkeypatch):
     monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
     az = client([FakeResponse(200, {"ok": True}, headers={"x-ms-ratelimit-remaining-subscription-reads": "3"})])
     az._call("GET", "https://arm/x")
-    assert az._throttle_until > 0 and az.throttled_recently()
+    assert az._throttle_until > 0, "paces itself before Azure refuses"
+    assert not az.throttled_recently(), "pacing is not throttling: no warning without a real 429"
+
+
+def test_resource_graph_quota_is_not_mistaken_for_throttling(monkeypatch):
+    """Resource Graph allows 15 queries per 5 s, so a normal response says e.g. 14 remaining (was a false alarm)."""
+    import time as real_time
+    monkeypatch.setattr("acapilot.azure.time.sleep", lambda s: None)
+    normal = {"x-ms-user-quota-remaining": "14", "x-ms-user-quota-resets-after": "00:00:05"}
+    az = client([FakeResponse(200, {"ok": True}, headers=normal)])
+    az._call("POST", "https://arm/graph")
+    assert az._throttle_until == 0.0 and not az.throttled_recently()
+    used_up = {"x-ms-user-quota-remaining": "0", "x-ms-user-quota-resets-after": "00:00:03"}
+    az = client([FakeResponse(200, {"ok": True}, headers=used_up)])
+    az._call("POST", "https://arm/graph")
+    assert 2.5 < az._throttle_until - real_time.monotonic() <= 3.0, "waits for the window to reset"
+    assert not az.throttled_recently()

@@ -11,34 +11,44 @@ from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Container
+from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Input, Static
 
 from .. import __version__ as VERSION
-from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
-from ..constants import APPS_QUERY, OK_STATES, PENDING, SEVERITY, STYLE
+from ..azure import AzureError
+from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
+from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
+from ..diagnose import CRITICAL, WARNING, analyze
 from ..models import AppInfo
-from ..util import deployed_text, short_image
-from .chrome import Crumbs, K9sScreen
+from ..util import _p, clip, deployed_text, image_tag, rev_suffix, short_image
+from .chrome import K9sScreen
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
-from .modals import ContextScreen, HelpScreen
+from .modals import ContextScreen, FilterScreen, HelpScreen
+
+# (header, key, width). ENVIRONMENT is left out while one environment is selected: every row would repeat it.
+COLUMNS = (("STATUS", "status", 13), ("ENVIRONMENT", "env", 24), ("APP", "name", 30), ("REPLICAS", "replicas", 8),
+           ("TAG", "image", 24), ("DEPLOYED", "deployed", 22), ("NOTE", "detail", None))
+PROBLEMS = "problems"
 
 
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("w", "Why failing?"), ("e", "Environment"), ("d", "Describe"), ("p", "Problems"),
-             ("l", "Logs"), ("/", "Filter"), (":", "Command"), ("g", "Subscriptions"),
-             ("L", "Login"), ("K", "Logout"), ("U", "Upgrade"), ("r", "Refresh"), ("?", "Help"))
+    HINTS = (("enter", "Open"), ("w", "Why?"), ("l", "Logs"), ("d", "Describe"), ("/", "Search"), ("f", "Filters"),
+             ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"), ("r", "Refresh"),
+             ("U", "Upgrade"), ("q", "Quit"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
         Binding("w", "why", "Why failing?"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
-        Binding("slash", "filter", "Filter"),
+        Binding("slash", "filter", "Search"),
+        Binding("f", "filters", "Filters"),
+        Binding("F", "clear_filters", "Clear filters", show=False),
+        Binding("v", "toggle_preview", "Preview"),
         Binding("e", "cycle_env", "Env"),
         Binding("g", "context", "Subscriptions"),
         Binding("L", "login", "Login", show=False),
@@ -63,7 +73,12 @@ class AppsScreen(K9sScreen):
         self.env_choice = ""
         self.env_hint = env_filter.lower()
         self.query_text = ""
-        self.problems_only = False
+        self.status_filter = ""     # "" all, "problems", or one status such as "FAILED"
+        self.type_filter = ""       # environment type: Express, Workload profiles, Consumption only
+        self.region_filter = ""     # Azure location, for example westeurope
+        self.show_preview = True
+        self._columns: tuple[str, ...] = ()
+        self._graph_query = APPS_QUERY
         self.command_mode = False
         self.pending = 0
         self._dirty = False
@@ -73,20 +88,28 @@ class AppsScreen(K9sScreen):
         self._updates: deque[AppInfo] = deque()   # filled by worker threads, drained on the UI thread
         self._last_load = 0.0
 
+    @property
+    def problems_only(self) -> bool:
+        return self.status_filter == PROBLEMS
+
+    @problems_only.setter
+    def problems_only(self, value: bool) -> None:
+        self.status_filter = PROBLEMS if value else ""
+
     def compose(self) -> ComposeResult:
         yield from self.chrome()
-        yield Input(placeholder="filter by app, environment or status… (esc clears)", id="filter")
+        with Horizontal(id="filterbar"):
+            yield Input(placeholder="search apps…  (/)", id="filter")
+            yield Static(id="pills")
         with Container(id="frame"):
             yield DataTable(id="apps", cursor_type="row")
+            yield Static(id="preview")
         yield Static("", id="statusbar")
-        yield Crumbs(id="crumbs-bar")
+        yield from self.footer()
 
     def on_mount(self) -> None:
         table = self.query_one("#apps", DataTable)
-        for label, key, width in (("STATUS", "status", 10), ("ENVIRONMENT", "env", 22), ("APP", "name", 26),
-                                  ("REPLICAS", "replicas", 8), ("IMAGE", "image", 30),
-                                  ("DEPLOYED", "deployed", 24), ("NOTE", "detail", None)):
-            table.add_column(label, key=key, width=width)
+        self._ensure_columns()
         table.focus()
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
@@ -190,7 +213,14 @@ class AppsScreen(K9sScreen):
                 self.sub_ids = [s["subscriptionId"] for s in subs if not wanted
                                 or s["subscriptionId"].lower() in wanted
                                 or s.get("displayName", "").lower() in wanted]
-            rows = az.graph(APPS_QUERY, self.sub_ids) if self.sub_ids else []
+            try:
+                rows = az.graph(self._graph_query, self.sub_ids) if self.sub_ids else []
+            except AzureError as exc:
+                if self._graph_query == APPS_QUERY_BASIC or "429" in str(exc) or "Network" in str(exc):
+                    raise
+                # Azure rejected the environment-type join: fall back to the plain list for this session.
+                self._graph_query = APPS_QUERY_BASIC
+                rows = az.graph(self._graph_query, self.sub_ids)
         except Exception as exc:
             call(self.app._pet_react, "error", 5.0)
             call(self.app.notify, f"Could not list apps: {exc}", severity="error", timeout=15)
@@ -226,12 +256,14 @@ class AppsScreen(K9sScreen):
     def _app_updated(self, app: AppInfo) -> None:
         self.pending = max(self.pending - 1, 0)
         table = self.query_one("#apps", DataTable)
-        if self.problems_only or self.query_text:
+        if self.status_filter or self.type_filter or self.region_filter or self.query_text:
             self._dirty = True          # rebuilt at most a few times a second by _flush
         elif app.id in table.rows:
-            for key, value in zip(("status", "env", "name", "replicas", "image", "deployed", "detail"),
-                                  self._cells(app), strict=False):
-                table.update_cell(app.id, key, value)
+            cells = self._cells(app)
+            for key in self._columns:
+                table.update_cell(app.id, key, cells[key])
+        if app.id == self._selected_id():
+            self._update_preview()
         self._status_dirty = True
 
     def _flush(self) -> None:
@@ -263,45 +295,183 @@ class AppsScreen(K9sScreen):
         for a in self.all_apps:
             if self.env_choice and a.env != self.env_choice:
                 continue
-            if self.problems_only and a.status in OK_STATES:
+            if self.status_filter == PROBLEMS and (a.status in OK_STATES or a.status == "DEPLOYING"):
                 continue
-            if q and q not in f"{a.name} {a.env} {a.status}".lower():
+            if self.status_filter not in ("", PROBLEMS) and a.status != self.status_filter:
+                continue
+            if self.type_filter and (a.env_type or "Unknown") != self.type_filter:
+                continue
+            if self.region_filter and a.location != self.region_filter:
+                continue
+            if q and q not in f"{a.name} {a.env} {a.status} {a.image} {a.location}".lower():
                 continue
             yield a
 
     @staticmethod
-    def _cells(a: AppInfo):
+    def _cells(a: AppInfo) -> dict:
         deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
         if a.stale:
             detail = Text("last known status; Azure was busy", style="yellow")
         else:
             detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
-        image = short_image(a.image) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
-        return (Text(a.status, style=STYLE.get(a.status, "")), a.env, a.name,
-                PENDING if a.replicas is None else str(a.replicas), image,
-                deployed, detail)
+        tag = image_tag(a.image, a.name) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
+        return {"status": Text(status_label(a.status), style=STYLE.get(a.status, "")), "env": a.env,
+                "name": a.name, "replicas": PENDING if a.replicas is None else str(a.replicas),
+                "image": tag, "deployed": deployed, "detail": detail}
+
+    def _ensure_columns(self) -> bool:
+        """Show ENVIRONMENT only when several environments are listed. True when the columns changed."""
+        wanted = tuple(key for _, key, _ in COLUMNS if not (key == "env" and self.env_choice))
+        if wanted == self._columns:
+            return False
+        table = self.query_one("#apps", DataTable)
+        table.clear(columns=True)
+        for label, key, width in COLUMNS:
+            if key in wanted:
+                table.add_column(label, key=key, width=width)
+        self._columns = wanted
+        return True
 
     def _rebuild(self) -> None:
         table = self.query_one("#apps", DataTable)
         keep = self._selected_id()
+        self._ensure_columns()
         table.clear()
         for a in self._visible():
-            table.add_row(*self._cells(a), key=a.id)
+            cells = self._cells(a)
+            table.add_row(*(cells[k] for k in self._columns), key=a.id)
         if keep and keep in table.rows:
             table.move_cursor(row=table.get_row_index(keep))
         scope = self.env_choice or "all"
-        if self.problems_only:
-            scope += " · problems"
         if self.query_text:
             scope += f" · /{self.query_text}"
         self.set_frame("apps", scope, table.row_count)
+        self._update_pills()
+        self._update_preview()
         self._update_statusbar()
         self.refresh_chrome()
+
+    # ---- filter bar and preview
+    def _filter_label(self, key: str) -> str:
+        value = {"status": self.status_filter, "env_type": self.type_filter, "region": self.region_filter}[key]
+        if key == "status" and value == PROBLEMS:
+            return "Problems"
+        return value or "All"
+
+    def _update_pills(self) -> None:
+        t = Text()
+        for key, label in (("status", "Status"), ("env_type", "Type"), ("region", "Region")):
+            value = self._filter_label(key)
+            active = value != "All"
+            t.append(f" {label}: {value} ▾ ", style=f"bold black on {C_LABEL}" if active else f"{C_KEY} on #161b22")
+            t.append(" ")
+        t.append(" f filters", style="dim")
+        if self.status_filter or self.type_filter or self.region_filter or self.query_text:
+            t.append(" · F clear all", style="dim")
+        try:
+            self.query_one("#pills", Static).update(t)
+        except Exception:
+            pass
+
+    def _update_preview(self) -> None:
+        """Quick facts for the selected app below the table, without leaving the list."""
+        try:
+            box = self.query_one("#preview", Static)
+        except Exception:
+            return
+        box.display = self.show_preview
+        app = self.by_id.get(self._selected_id() or "")
+        if not self.show_preview or app is None:
+            box.update("")
+            return
+        t = Text()
+        t.append(f"{status_label(app.status)} ", style=STYLE.get(app.status, ""))
+        t.append(app.name, style="bold")
+        t.append(f"  ·  {app.env}", style=C_SCOPE)
+        if app.env_type:
+            t.append(f" ({app.env_type})", style="dim")
+        t.append(f"  ·  {app.location or '-'}", style="dim")
+        if app.fqdn:
+            t.append(f"  ·  https://{app.fqdn}", style=C_KEY)
+        t.append("\n")
+        t.append("Revisions   ", style=C_LABEL)
+        active = sorted(app.active, key=lambda r: -(_p(r, "trafficWeight") or 0))
+        if active:
+            parts = []
+            for r in active[:4]:
+                health = _p(r, "healthState") or "-"
+                parts.append(f"{rev_suffix(r['name'], app.name)} {_p(r, 'trafficWeight') or 0}% traffic, "
+                             f"{_p(r, 'replicas') or 0} replica(s), {health}")
+            t.append(" · ".join(parts))
+        else:
+            t.append("not read yet" if app.status == PENDING else "no active revision", style="dim")
+        if app.latest and app.ready and app.latest != app.ready:
+            t.append(f"   newest {rev_suffix(app.latest, app.name)} never became ready", style=f"bold {C_ALERT}")
+        t.append("\n")
+        t.append("Deployed    ", style=C_LABEL)
+        t.append(deployed_text(app.deployed) if app.deployed else "-")
+        t.append(f"  ·  image {clip(short_image(app.image), 60)}", style="dim")
+        if app.checked_at:
+            t.append(f"  ·  checked {int(time.monotonic() - app.checked_at)}s ago", style="dim")
+        t.append("\n")
+        t.append("Why         ", style=C_LABEL)
+        if app.status in OK_STATES or app.status == PENDING:
+            waiting = app.status == PENDING
+            t.append("…" if waiting else "● no problems found", style="dim" if waiting else C_OK)
+        else:
+            top = next((f for f in analyze(app, {}, app.revisions, {}) if f.severity in (CRITICAL, WARNING)), None)
+            t.append("<w> ", style=f"bold {C_KEY}")
+            if top:
+                t.append(top.title, style=f"bold {C_ALERT if top.severity == CRITICAL else C_LABEL}")
+                detail = top.detail or (top.evidence[0] if top.evidence else "")
+                room = max(20, (box.size.width or 160) - t.cell_len % max(box.size.width or 160, 1) - 6)
+                if detail:
+                    t.append(f" — {clip(detail, room)}", style="dim")
+            else:
+                t.append(f"status {app.status}", style=STYLE.get(app.status, ""))
+        box.update(t)
+
+    @on(DataTable.RowHighlighted, "#apps")
+    def _highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self._update_preview()
+
+    def action_toggle_preview(self) -> None:
+        self.show_preview = not self.show_preview
+        self._update_preview()
+
+    def _filter_choices(self) -> dict[str, list[tuple[str, str]]]:
+        scope = [a for a in self.all_apps if not self.env_choice or a.env == self.env_choice]
+        statuses = sorted({a.status for a in scope if a.status != PENDING}, key=lambda s: SEVERITY.get(s, 9))
+        return {"status": [("Problems (not UP, IDLE or DEPLOYING)", PROBLEMS)]
+                          + [(f"{SYMBOL.get(s, '·')} {s}", s) for s in statuses],
+                "env_type": [(t, t) for t in sorted({a.env_type or "Unknown" for a in scope})],
+                "region": [(r, r) for r in sorted({a.location for a in scope if a.location})]}
+
+    def action_filters(self) -> None:
+        current = {"status": self.status_filter, "env_type": self.type_filter, "region": self.region_filter}
+        self.app.push_screen(FilterScreen(self._filter_choices(), current), self._filters_chosen)
+
+    def _filters_chosen(self, result: dict | None) -> None:
+        if result is None:
+            return
+        self.status_filter = result.get("status", "")
+        self.type_filter = result.get("env_type", "")
+        self.region_filter = result.get("region", "")
+        self._rebuild()
+
+    def action_clear_filters(self) -> None:
+        self.status_filter = self.type_filter = self.region_filter = ""
+        self.action_clear_filter()
+
+    def on_click(self, event) -> None:
+        if getattr(event, "widget", None) is not None and getattr(event.widget, "id", "") == "pills":
+            self.action_filters()
 
     def info_rows(self):
         shown = list(self._visible())
         scope = [a for a in self.all_apps if not self.env_choice or a.env == self.env_choice]
-        bad = [a for a in scope if a.status not in OK_STATES]
+        bad = [a for a in scope if a.status not in OK_STATES and a.status != "DEPLOYING"]
+        deploying = sum(a.status == "DEPLOYING" for a in scope)
         replicas = sum(a.replicas or 0 for a in scope)
         selected = self.by_id.get(self._selected_id() or "")
         unknown = [a for a in scope if a.status == "UNKNOWN"]
@@ -313,7 +483,8 @@ class AppsScreen(K9sScreen):
                 ("Apps", f"{len(shown)} shown / {len(self.all_apps)} total"
                          + (f"  ·  {len(pending)} not checked" if pending else ""), ""),
                 ("Replicas", str(replicas), ""),
-                ("Problems", f"{len(bad)}" + (f"  ({len(unknown)} unreadable)" if unknown else ""),
+                ("Problems", f"{len(bad)}" + (f"  ({len(unknown)} unreadable)" if unknown else "")
+                 + (f"  · {deploying} deploying" if deploying else ""),
                  f"bold {C_ALERT if bad else C_OK}"),
                 self._version_row()]
 
@@ -340,15 +511,25 @@ class AppsScreen(K9sScreen):
             bar.append("  ")
         for status in sorted(counts, key=lambda s: SEVERITY.get(s, 9)):
             bar.append(f" {counts[status]} ", style="bold")
-            bar.append(status, style=STYLE.get(status, ""))
+            bar.append(status_label(status), style=STYLE.get(status, ""))
             bar.append("  ")
-        throttled = getattr(self.app.az, "throttled_recently", None)
-        if throttled and throttled(120):
-            bar.append("  Azure is throttling requests: slowing down ", style="bold yellow")
+        az = self.app.az
+        throttled = getattr(az, "throttled_recently", None)
+        if throttled and throttled(60):  # only after Azure actually answered 429
+            bar.append(f" ⚠ Azure throttled {getattr(az, 'throttled', 0)}× · backing off ",
+                       style="bold black on #ffd866")
+            bar.append("  ")
+        info = []
         if self.pending:
-            bar.append(f"  checking revisions… {self.pending} left", style="dim")
+            info.append(f"checking {self.pending} app(s)…")
         elif self.last_loaded:
-            bar.append(f"  updated {self.last_loaded}", style="dim")
+            info.append(f"updated {self.last_loaded}")
+        info.append(f"refresh {self.app.refresh_secs}s")
+        subs = len(self.sub_ids or [])
+        info.append(f"{len(self.all_apps)} apps in {subs} subscription{'s' if subs != 1 else ''}")
+        if hasattr(az, "calls"):
+            info.append(f"{az.calls} Azure calls")
+        bar.append("  " + " · ".join(info), style="dim")
         self.query_one("#statusbar", Static).update(bar)
         self.app.alert = any(a.status in ("FAILED", "REV-FAIL", "UNHEALTHY", "STOPPED")
                              for a in self.all_apps)
@@ -375,9 +556,7 @@ class AppsScreen(K9sScreen):
     def action_filter(self) -> None:
         self.command_mode = False
         box = self.query_one("#filter", Input)
-        box.border_title = "filter"
-        box.placeholder = "app, environment or status…   (esc clears)"
-        box.display = True
+        box.placeholder = "search apps…  (esc clears)"
         box.focus()
 
     @on(Input.Changed, "#filter")
@@ -401,7 +580,7 @@ class AppsScreen(K9sScreen):
     def action_clear_filter(self) -> None:
         self.command_mode = False
         box = self.query_one("#filter", Input)
-        box.value, box.display = "", False
+        box.value, box.placeholder = "", "search apps…  (/)"
         self.query_text = ""
         self._rebuild()
         self.query_one("#apps", DataTable).focus()
@@ -454,10 +633,8 @@ class AppsScreen(K9sScreen):
     def action_command(self) -> None:
         self.command_mode = True
         box = self.query_one("#filter", Input)
-        box.border_title = "command"
-        box.placeholder = "sub <name> · environment · all · problems · help · quit   (enter to run, esc to cancel)"
+        box.placeholder = ":sub <name> · environment · all · problems · help · quit   (enter runs, esc cancels)"
         box.value = ""
-        box.display = True
         box.focus()
 
     def _run_command(self, raw: str) -> None:
@@ -467,7 +644,8 @@ class AppsScreen(K9sScreen):
         elif cmd in ("?", "h", "help"):
             self.action_help()
         elif cmd in ("all", "apps", "*"):
-            self.env_choice, self.problems_only = "", False
+            self.env_choice = ""
+            self.status_filter = self.type_filter = self.region_filter = ""
         elif cmd in ("problems", "bad", "issues"):
             self.problems_only = True
         elif cmd in ("up", "ok"):

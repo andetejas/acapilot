@@ -29,16 +29,21 @@ class Acapilot(App):
     TITLE = "ACAPILOT"
     CSS = f"""
     Screen {{ background: #000000; }}
-    #chrome {{ height: 8; padding: 0 1; }}
-    #hdr-info {{ width: 50; }}
-    #hdr-keys {{ width: 1fr; padding-left: 2; }}
-    #hdr-side {{ width: 38; height: auto; }}
-    #hdr-logo {{ width: 100%; height: auto; }}
+    #chrome {{ height: 4; padding: 0 1; }}
+    #hdr-info {{ width: 1fr; height: 4; }}
+    #hdr-side {{ width: 50; height: 4; }}
+    #hdr-logo {{ width: 36; height: 4; }}
+    #hints {{ height: 1; padding: 0 1; }}
+    #dialog Horizontal {{ height: auto; margin-top: 1; }}
     #frame {{
         height: 1fr; border: round {C_BORDER};
         border-title-align: center; border-subtitle-align: right;
     }}
-    #filter {{ margin: 0 1; display: none; border: tall {C_LABEL}; }}
+    #filterbar {{ height: 1; padding: 0 1; }}
+    #filter {{ width: 44; height: 1; border: none; padding: 0 1; background: #161b22; }}
+    #filter:focus {{ background: #1f2937; }}
+    #pills {{ width: 1fr; height: 1; padding-left: 2; }}
+    #preview {{ height: auto; max-height: 5; padding: 0 1; border-top: solid {C_BORDER}; }}
     #statusbar {{ height: 1; padding: 0 1; }}
     #crumbs-bar {{ height: 1; padding: 0 1; }}
     #crumbs {{ height: auto; padding: 0 1; }}
@@ -56,7 +61,7 @@ class Acapilot(App):
     #ctrs {{ height: auto; max-height: 10; }}
     #ctr_scroll {{ height: 1fr; margin-top: 1; }}
     #raw {{ height: 1fr; }}
-    ConfirmScreen, HelpScreen, PackageFolderScreen {{ align: center middle; }}
+    ConfirmScreen, HelpScreen, PackageFolderScreen, FilterScreen {{ align: center middle; }}
     #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
     #help {{ width: 88; height: 80%; padding: 1 2; border: round {C_BORDER}; background: $surface; }}
     """

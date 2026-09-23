@@ -141,13 +141,31 @@ The application opens on the **Apps** screen.
 
 ### Apps screen
 
+The screen is laid out to keep the list as large as possible: a 4-line header,
+a search box with filter pills (**Status**, **Type**, **Region**) above the
+list, a preview panel for the selected app below it, and the key hints on one
+line at the bottom (`?` lists every key).
+
+- Each status has its own symbol and colour: ● UP, ○ IDLE, ◌ DEPLOYING,
+  ▲ REV-FAIL, ◆ UNHEALTHY, ■ STOPPED, ✖ FAILED, ? UNKNOWN.
+- **TAG** shows the image tag (`1.0.109849`); the full image is in the preview.
+- **DEPLOYED** reads `1d ago · 22 Sep 11:14` (time in IST).
+- The ENVIRONMENT column is hidden while one environment is selected.
+- **Type** is the environment type (Express, Workload profiles or Consumption
+  only), read from the app's managed environment.
+- The preview shows the environment, region, URL, active revisions with traffic
+  and replicas, when it was deployed, and the top finding from **Why is it
+  failing?** worked out from data already loaded (no extra Azure calls).
+
 | Key | Action |
 |---|---|
 | `g` | Search and switch subscription |
 | `e` | Cycle environments |
 | `1`–`9`, `0` | Select an environment or all environments |
-| `/` | Filter by app, environment, or status |
-| `p` | Show only problems |
+| `/` | Search by app, environment, status, image or region |
+| `f` | Filters: status, environment type, region (`F` clears search and filters) |
+| `p` | Show only problems (not UP, IDLE or DEPLOYING) |
+| `v` | Show or hide the preview panel |
 | `Enter` | Open app details |
 | `w` | Why is it failing? (diagnosis) |
 | `d` | Describe |

@@ -16,7 +16,7 @@ from ..diagnose import CRITICAL, INFO, OK, WARNING, Finding, analyze, report_tex
 from ..logs import LogStyler
 from ..models import AppInfo
 from ..util import _p
-from .chrome import Crumbs, K9sScreen
+from .chrome import K9sScreen
 from .logs import LogScreen
 
 BADGE = {CRITICAL: ("CRITICAL", f"bold black on {C_ALERT}"), WARNING: ("WARNING", "bold black on #ffd866"),
@@ -113,7 +113,7 @@ class DiagnoseScreen(K9sScreen):
         with Container(id="frame"):
             with VerticalScroll(id="diag-scroll"):
                 yield Static(id="diag")
-        yield Crumbs(id="crumbs-bar")
+        yield from self.footer()
 
     def on_mount(self) -> None:
         self.refresh_chrome()

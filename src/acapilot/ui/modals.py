@@ -19,13 +19,16 @@ class HelpScreen(ModalScreen):
         ("Apps list", (("enter", "open app"), ("w", "why is it failing? (diagnosis)"), ("d", "describe"),
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
-                       ("/", "filter by app, environment or status"),
+                       ("/", "search by app, environment, status, image or region"),
+                       ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
+                       ("v", "show / hide the preview panel"),
                        (":", "command: sub <name>, environment, all, problems, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
                        ("K", "Azure logout"),
                        ("U", "check for / install a new version"),
-                       ("p", "problems only"), ("o", "open in Azure portal"), ("u", "open app URL"),
+                       ("p", "problems only (not UP, IDLE or DEPLOYING)"), ("o", "open in Azure portal"),
+                       ("u", "open app URL"),
                        ("r", "refresh now"), ("?", "this help"), ("q", "quit"))),
         ("App detail", (("enter / l", "logs for the selected replica"), ("w", "why is it failing?"),
                         ("d", "describe this revision"),
@@ -182,3 +185,50 @@ class PackageFolderScreen(ModalScreen[str | None]):
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+
+class FilterScreen(ModalScreen[dict | None]):
+    """Quick filters, like the Container Apps portal's filter pills: status, environment type and region."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    FIELDS = (("status", "Status"), ("env_type", "Environment type"), ("region", "Region"))
+
+    def __init__(self, choices: dict[str, list[tuple[str, str]]], current: dict[str, str]) -> None:
+        super().__init__()
+        self.choices, self.current = choices, current
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(Text("Filters", style=f"bold {C_LABEL}"))
+            for key, label in self.FIELDS:
+                yield Label(label)
+                options = [("All", "")] + self.choices.get(key, [])
+                value = self.current.get(key, "")
+                yield Select(options, value=value if value in {v for _, v in options} else "",
+                             allow_blank=False, id=f"filter-{key}")
+            yield Label(Text("↑/↓ choose   tab next   enter apply   c clear all   esc cancel", style="dim"))
+            with Horizontal():
+                yield Button("Apply", variant="primary", id="filter-apply")
+                yield Button("Clear all", id="filter-clear")
+                yield Button("Cancel", id="filter-cancel")
+
+    def _values(self) -> dict[str, str]:
+        return {key: str(self.query_one(f"#filter-{key}", Select).value or "") for key, _ in self.FIELDS}
+
+    @on(Button.Pressed, "#filter-apply")
+    def apply(self) -> None:
+        self.dismiss(self._values())
+
+    @on(Button.Pressed, "#filter-clear")
+    def clear(self) -> None:
+        self.dismiss({key: "" for key, _ in self.FIELDS})
+
+    @on(Button.Pressed, "#filter-cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def key_enter(self) -> None:
+        self.apply()
+
+    def key_c(self) -> None:
+        self.clear()

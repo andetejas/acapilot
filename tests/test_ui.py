@@ -228,7 +228,8 @@ def test_logs_show_app_and_system_lines_with_badges():
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(2.0)
             table = app.screen.query_one("#apps", DataTable)
-            table.move_cursor(row=next(i for i in range(table.row_count) if str(table.get_row_at(i)[0]) == "UNHEALTHY"))
+            table.move_cursor(row=next(i for i in range(table.row_count)
+                                       if str(table.get_row_at(i)[0]).endswith("UNHEALTHY")))
             await pilot.press("l")
             await pilot.pause(3.0)
             screen = app.screen

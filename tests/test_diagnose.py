@@ -166,7 +166,7 @@ def test_w_opens_the_diagnosis_and_l_opens_the_culprits_logs():
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(2.0)
             table = app.screen.query_one("#apps", DataTable)
-            row = next(i for i in range(table.row_count) if str(table.get_row_at(i)[0]) == "UNHEALTHY")
+            row = next(i for i in range(table.row_count) if str(table.get_row_at(i)[0]).endswith("UNHEALTHY"))
             table.move_cursor(row=row)
             await pilot.press("w")
             await pilot.pause(2.0)

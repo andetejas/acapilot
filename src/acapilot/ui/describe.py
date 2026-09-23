@@ -14,7 +14,7 @@ from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..constants import STYLE
 from ..models import AppInfo
 from ..util import _p, is_prod, short_image
-from .chrome import Crumbs, K9sScreen
+from .chrome import K9sScreen
 from .modals import ConfirmScreen
 
 MASK = "••••••••"
@@ -96,7 +96,7 @@ class DescribeScreen(K9sScreen):
                     yield DataTable(id="rules", cursor_type="row")
                 with TabPane("7 JSON", id="json"):
                     yield TextArea("", read_only=True, id="raw", show_line_numbers=True)
-        yield Crumbs(id="crumbs-bar")
+        yield from self.footer()
 
     def on_mount(self) -> None:
         cols = {"traffic": ("REVISION", "LABEL", "WEIGHT", "LATEST"),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal
 from textual.screen import Screen
 from textual.widgets import Static
 
@@ -17,6 +17,7 @@ from ..branding import (
     C_SCOPE,
     C_VALUE,
     LOGO,
+    LOGO_SUBTITLE,
     logo_box,
 )
 from ..util import clip, now_ist
@@ -27,7 +28,7 @@ class Pet(Static):
 
     DEFAULT_CSS = """
     Pet {
-        width: 100%;
+        width: 14;
         height: 3;
         background: #000000;
         content-align: left middle;
@@ -80,24 +81,38 @@ class Pet(Static):
             self._return_timer = self.set_timer(hold, lambda: self.react("idle"))
 
 
-def render_info(rows: list[tuple[str, str, str]]) -> Text:
-    t = Text()
-    for label, value, style in rows:
-        t.append(f"{label + ':':<17}", style=C_LABEL)
-        t.append(f"{clip(value)}\n", style=style or f"bold {C_VALUE}")
-    return t
+HEADER_LINES = 4  # the compact header: info rows, logo and pet all fit in four lines
 
 
-def render_hints(hints: tuple[tuple[str, str], ...]) -> Text:
-    """Two columns of <key> action, like k9s."""
+def render_info(rows: list[tuple[str, str, str]], width: int = 100) -> Text:
+    """Label/value rows in up to two columns, filled top to bottom, so eight rows take four lines."""
+    columns = 2 if len(rows) > HEADER_LINES else 1
+    per_column = -(-len(rows) // columns)
+    col_width = max(30, width // columns)
+    label_width = max((len(label) for label, _, _ in rows), default=10) + 2
+    value_width = max(12, col_width - label_width - 1)
+    lines = [Text() for _ in range(per_column)]
+    for index, (label, value, style) in enumerate(rows):
+        line = lines[index % per_column]
+        cell = Text()
+        cell.append(f"{label + ':':<{label_width}}", style=C_LABEL)
+        cell.append(clip(value, value_width), style=style or f"bold {C_VALUE}")
+        if index // per_column < columns - 1:
+            cell.pad_right(col_width - cell.cell_len)
+        line.append_text(cell)
+    return Text("\n").join(lines)
+
+
+def render_hints(hints: tuple[tuple[str, str], ...], width: int = 1000) -> Text:
+    """One line of <key> action pairs; pairs that don't fit are left to the help screen, which `?` opens."""
     t = Text()
-    half = (len(hints) + 1) // 2
-    for i in range(half):
-        pairs = [hints[i]] + ([hints[i + half]] if i + half < len(hints) else [])
-        for key, action in pairs:
-            t.append(f"<{key}>".rjust(13), style=f"bold {C_KEY}")
-            t.append(f"  {action:<15}", style=C_ACTION)
-        t.append("\n")
+    tail = Text.assemble(("<?>", f"bold {C_KEY}"), (" All keys", C_ACTION))
+    for key, action in hints:
+        pair = Text.assemble((f"<{key}>", f"bold {C_KEY}"), (f" {action}  ", C_ACTION))
+        if t.cell_len + pair.cell_len + tail.cell_len > width:
+            break
+        t.append_text(pair)
+    t.append_text(tail)
     return t
 
 
@@ -119,7 +134,7 @@ class AnimatedBranding(Static):
         self._frame += 1
         if self._frame < 3:
             title = "☁  A C A P I L O T  ☁" if self._frame > 1 else "A C A P I L O T"
-            self.update(Text(logo_box([title, "────────►  ◄────────", "by Ande"]),
+            self.update(Text(logo_box([title, LOGO_SUBTITLE if self._frame > 1 else "────────►  ◄────────"]),
                              style=f"bold {C_LABEL}"))
         else:
             self.update(render_logo(self.app.alert))
@@ -173,21 +188,30 @@ class K9sScreen(Screen):
     def chrome(self) -> ComposeResult:
         with Horizontal(id="chrome"):
             yield Static(id="hdr-info")
-            yield Static(id="hdr-keys")
-            with Vertical(id="hdr-side"):
-                yield AnimatedBranding(render_logo(False), id="hdr-logo")
+            with Horizontal(id="hdr-side"):
                 yield Pet()
+                yield AnimatedBranding(render_logo(False), id="hdr-logo")
+
+    def footer(self) -> ComposeResult:
+        """Key hints on one line, then the breadcrumb bar with the clock."""
+        yield Static(id="hints")
+        yield Crumbs(id="crumbs-bar")
 
     def info_rows(self) -> list[tuple[str, str, str]]:
         return []
 
     def refresh_chrome(self) -> None:
         try:
-            self.query_one("#hdr-info", Static).update(render_info(self.info_rows()))
-            self.query_one("#hdr-keys", Static).update(render_hints(self.HINTS))
+            info = self.query_one("#hdr-info", Static)
+            info.update(render_info(self.info_rows(), info.size.width or 100))
+            hints = self.query_one("#hints", Static)
+            hints.update(render_hints(self.HINTS, (hints.size.width or 1000) - 2))
             self.query_one("#hdr-logo", Static).update(render_logo(self.app.alert))
         except Exception:
             pass
+
+    def on_resize(self) -> None:
+        self.refresh_chrome()
 
     def set_frame(self, kind: str, scope: str = "", count: int | None = None) -> None:
         title = Text(f" {kind}", style=f"bold {C_LABEL}")

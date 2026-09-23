@@ -15,8 +15,8 @@ from textual.widgets import DataTable, Static
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_SCOPE
 from ..constants import STYLE
 from ..models import AppInfo
-from ..util import _p, age, clip, short_image
-from .chrome import Crumbs, K9sScreen
+from ..util import _p, age, clip, rev_suffix, short_image
+from .chrome import K9sScreen
 from .describe import DescribeScreen
 from .diagnose import DiagnoseScreen
 from .logs import LogScreen
@@ -52,7 +52,7 @@ class AppScreen(K9sScreen):
         yield Static(id="info")
         with Container(id="frame"):
             yield DataTable(id="replicas", cursor_type="row")
-        yield Crumbs(id="crumbs-bar")
+        yield from self.footer()
 
     def on_mount(self) -> None:
         table = self.query_one("#replicas", DataTable)
@@ -79,7 +79,8 @@ class AppScreen(K9sScreen):
                 ("Status", a.status, STYLE.get(a.status, "")),
                 ("Image", short_image(a.image), ""),
                 ("Resource group", a.rg, "dim"),
-                ("Latest / ready", f"{clip(a.latest or '-', 14)} / {clip(a.ready or '-', 14)}",
+                ("Latest / ready",
+                 f"{clip(rev_suffix(a.latest, a.name), 14)} / {clip(rev_suffix(a.ready, a.name), 14)}",
                  f"bold {C_ALERT}" if a.latest and a.ready and a.latest != a.ready else "dim")]
         if a.fqdn:
             rows.append(("URL", f"https://{a.fqdn}", C_KEY))
