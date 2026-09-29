@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.1
+
 - **1.0.0 was released by mistake and is withdrawn.** The version bump read "[major]" from a commit description
   inside the pull request instead of only from its title. Only the pull request title counts now, and the version
   line continues at 0.1.1. The update check never offers 1.0.0, and a 1.0.0 install is offered the current 0.1.x
@@ -167,6 +169,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
