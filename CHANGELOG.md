@@ -1,8 +1,25 @@
 # Changelog
 
+acapilot follows [semantic versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Every merge to `main` releases the
+next patch version (0.1.0, 0.1.1, 0.1.2, ...). Put `[minor]` or `[major]` in the pull request title for a bigger step.
+Write your notes under **Unreleased**; the release workflow moves them under the new version number.
+
 ## Unreleased
 
-## 0.9.25
+- **Versioning restarts at 0.1.0** for the public repository and team rollout. Each merge to `main` now releases the
+  next patch version; `[minor]` or `[major]` in the pull request title bumps further.
+- The update check (`U`) ignores the retired 0.5-0.9.x builds and pins the upgrade to the exact version it offers,
+  so an old 0.9.x package left in a feed or folder is never picked.
+- `install.ps1` moves retired 0.9.x packages out of the package folder (into `retired-0.9\`, nothing is deleted)
+  and allows the one-time move from 0.9.x to 0.1.x, which Chocolatey otherwise treats as a downgrade.
+- New README: what acapilot is, the languages and tools it uses, how to install and use it, how it works, and the
+  release flow.
+
+## Before 0.1.0 (retired builds 0.5.0 - 0.9.25)
+
+These private builds are kept here for history. They are not offered as upgrades; install 0.1.0 or later instead.
+
+### 0.9.25
 
 - Cleaner main screen: the header takes 4 lines instead of 9, and the key hints fit on one line at the bottom (`?` lists them all).
 - A preview panel under the app list shows the selected app's environment and type, region, URL, active revisions, deployment time and the top "why is it failing" finding; `v` hides it.
@@ -15,7 +32,7 @@
 - The status bar shows when the list was updated, the refresh interval, how many apps and subscriptions are in view and how many Azure calls were made; a short warning appears only after real throttling.
 - Problems no longer counts apps that are deploying (shown separately), the IMAGE column fits full tags, and the app screen shows revision suffixes (for example `--0000123`) instead of two truncated names.
 
-## 0.9.24
+### 0.9.24
 
 - Far fewer Azure calls, to stop HTTP 429 throttling: revisions are re-read only for new or changed apps, every minute for apps with a problem, and every `status_refresh` seconds (default 300) for healthy ones, instead of every app on every refresh (about 10x fewer calls on large subscriptions). `r` still re-reads everything.
 - When Azure throttles, acapilot halves its parallel calls and grows them back slowly, keeps the last known status instead of showing UNKNOWN, and says so in the status bar.
@@ -24,20 +41,20 @@
 
 - Logs show the app's output and Azure's system events (scaling, image pulls, probes, restarts) in one view. Each line is tagged **App** or **System** and **OUT**, **ERR** or **STS**, as in the Container Apps portal; `a` switches between both, app only and system only.
 
-## 0.9.23
+### 0.9.23
 
 - Releases also publish the package to the repository's private GitHub Packages feed, and check that Chocolatey can search and install from it (reported in the run summary; it does not block the release). The README explains the one-time developer setup.
 - Package metadata links the repository again (`repository` element), which GitHub Packages uses to keep the package private with the repository.
 
 - Distribution is internal only: the release workflow refuses to push to the public Chocolatey Community Repository or nuget.org, and the README says how to share acapilot inside the organization.
 
-## 0.9.22
+### 0.9.22
 
 - Fix the Chocolatey package's install script, which failed in Windows PowerShell 5.1 because of non-ASCII dashes (0.9.21 was stopped by the new install check before publishing). A test now keeps every PowerShell script ASCII-only and parseable.
 - Package metadata: drop the `repository` element (Chocolatey warning CHCU0002) without adding Chocolatey-only elements that `nuget pack` rejects; `projectUrl` still links the repository.
 - Tests now validate the package against NuGet's own schema, run the whole release pipeline (package, zip, install) with stand-ins, and check that every module is in the executable build.
 
-## 0.9.21
+### 0.9.21
 
 - Releases now ship one zip, `acapilot-X.Y.Z-windows.zip` (with a `.sha256`), instead of a bare `acapilot.exe`. It contains the Chocolatey package, `install.ps1` and `INSTALL.txt`.
 - New `install.ps1`: asks where to keep acapilot packages (default `C:\packages\acapilot`, network shares work), copies the package there, registers it as Chocolatey source `acapilot-local`, installs or upgrades acapilot, and saves `update_source`. Falls back to a portable install without Chocolatey.
@@ -46,13 +63,13 @@
 - Every pull request now builds the release zip and installs it with Chocolatey on Windows, so packaging problems are caught before merging; releases run the same check before publishing.
 - The update hint now shows a Windows folder in single quotes (`update_source = 'C:\packages\acapilot'`); the double-quoted example it showed before made the config file unreadable.
 
-## 0.9.20
+### 0.9.20
 
 - Fix update checks for installs from a local package folder: `update_source` now accepts Windows folder and network paths (for example `C:\packages`), which were rejected before.
 - Pressing `U` with no update pending now says which source it checked and the newest version there, or why the check failed, instead of only "latest version".
 - The release workflow can push each new package to an internal Chocolatey/NuGet feed when `INTERNAL_FEED_URL` and `INTERNAL_FEED_API_KEY` secrets are set.
 
-## 0.9.19
+### 0.9.19
 
 - New **Why is it failing?** screen (`w` in the apps list and app screen): a plain-language diagnosis from revisions, replica and container state, Azure system events and recent error output, with evidence and next steps for each finding. `l` opens the culprit's logs and `y` copies the report.
 - Secret values can no longer be revealed in read-only environments (production by default), matching the documented policy.
@@ -62,7 +79,7 @@
 - Help and header clean-up: no duplicate help entries; the second header row is now labelled Scope.
 - The rebrand helper moved to `tools/rename.py` and is no longer packaged.
 
-## 0.9.18
+### 0.9.18
 
 - Apps list now shows a **DEPLOYED** column (IST date/time and age of the newest active revision) instead of the revision names; open an app to see its revisions.
 - Replace the header's Refresh row with the app **Version**, shown under Problems.
@@ -70,15 +87,15 @@
 - Logo credit now reads "by Ande", and the logo box is rebuilt so every row has the same width (fixes the stray left border and missing right border on the title row).
 - Add update notifications for installs from an internal Chocolatey feed: a startup check, a header hint, and `U` to upgrade through an elevated `choco upgrade` window. Configure with `check_updates` and `update_source`, or `--no-update-check` and `--update-source`.
 
-## 0.9.17
+### 0.9.17
 
 - Automated release from merged main changes.
 
-## 0.9.16
+### 0.9.16
 
 - Automated release from merged main changes.
 
-## 0.9.15
+### 0.9.15
 
 - Add a documented release checklist for keeping README and changelog content aligned.
 - Add optional enterprise/private CA bundle support without disabling TLS verification.
@@ -86,35 +103,35 @@
 - Replace resource-group context selection in the main TUI flow with searchable subscription switching.
 - Add `: sub <name>` command support and clarify Windows upgrade paths.
 
-## 0.9.10
+### 0.9.10
 
 - Fixed the README workflow badge and removed references to nonexistent workflow paths.
 - Published the Windows executable and NuGet package from the merged `main` commit.
 
-## 0.9.9
+### 0.9.9
 
 - Fixed dark-terminal log selection by using readable high-contrast selection colors.
 
-## 0.9.8
+### 0.9.8
 
 - Simplified the production README with current install, authentication, context switching, log, and architecture guidance.
 - Normalized Azure log timestamps to `YYYY-MM-DD HH:MM:SS`.
 - Added `m` markers for long-running log tails.
 - Kept TLS verification enabled and added a concise Azure CLI fallback when REST log endpoints are rejected.
 
-## 0.9.6
+### 0.9.6
 
 - Added a TUI context picker that refreshes subscriptions and resource groups from Azure.
 - Added subscription-aware resource-group selection.
 - Added a clear local clone, virtual-environment, mock-mode, test, login, and startup guide.
 - Published the Windows executable and NuGet package from the merged `main` commit.
 
-## 0.9.0 — First packaged release
+### 0.9.0 — First packaged release
 - Installable Python package with `pipx` and a self-contained Windows executable
 - NuGet package and GitHub Release workflow for Windows developers
 - Mock mode, Azure authentication, bounded pagination and safer log process cleanup
 
-## 0.8.0 — Phase 1: harden the foundation
+### 0.8.0 — Phase 1: harden the foundation
 - Split the single file into an installable package (`pipx install .`, `acapilot` command)
 - Config file `~/.acapilot/config.toml` (`--write-config` to create one)
 - Read-only environments: restarts, shells and secret values blocked in prod by default
@@ -122,19 +139,19 @@
 - Test suite (status engine, log colouring, config, Azure retries, UI smoke tests) and CI for GitHub Actions and Azure Pipelines
 - `--version`, `--read-only`, theme overrides from config
 
-## 0.7.1
+### 0.7.1
 - Per-environment status loading, retry/backoff on throttling, debounced redraws,
   adaptive refresh, never-blank detail screen, per-app context, API call counters
 
-## 0.7.0
+### 0.7.0
 - k9s-style skin: header info block, key hints, logo, framed titles, breadcrumbs,
   `:` commands, environment number keys, `?` help
 
-## 0.6.0
+### 0.6.0
 - Shell in a new terminal tab, selectable and copyable logs, save to file,
   image columns, describe screen (service, containers, env vars, secrets, scale, JSON)
 
-## 0.5.0
+### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
 

@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Bump patch version and create tag
+      - name: Work out the version, update the changelog and create the tag
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,9 +42,14 @@ jobs:
             throw "Could not find a semantic version in $path."
           }
 
-          $current = [version]$match.Groups['version'].Value
-          $next = [version]::new($current.Major, $current.Minor, $current.Build + 1)
-          $nextText = $next.ToString()
+          # 0.1.0 -> 0.1.1 on every merge; [minor] / [major] in the PR title bump further; a version with no tag
+          # yet (the first 0.1.0, or one set by hand) is released as it is. See scripts/next_version.py.
+          $current = $match.Groups['version'].Value
+          $message = git log -1 --pretty=%B
+          $bumpArgs = @('scripts/next_version.py', '--current', $current, '--message', ($message -join "`n"))
+          if (git ls-remote --tags origin "refs/tags/v$current") { $bumpArgs += '--tag-exists' }
+          $nextText = (python3 @bumpArgs).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $nextText) { throw "Could not work out the next version." }
           $tag = "v$nextText"
           $existingTag = git ls-remote --tags origin "refs/tags/$tag"
           if ($LASTEXITCODE -eq 0 -and $existingTag) {
@@ -57,7 +62,7 @@ jobs:
 
           $changelogPath = 'CHANGELOG.md'
           $changelog = Get-Content -Raw $changelogPath
-          $unreleased = [regex]::Match($changelog, '(?ms)^## Unreleased\s*\r?\n(?<body>.*?)(?=^## \d+\.\d+\.\d+|\z)')
+          $unreleased = [regex]::Match($changelog, '(?ms)^## Unreleased\s*\r?\n(?<body>.*?)(?=^## |\z)')
           if (-not $unreleased.Success) {
             throw "Could not find the Unreleased section in $changelogPath."
           }

@@ -8,7 +8,7 @@ on:
 
 permissions:
   contents: write
-  packages: write   # publish the .nupkg to the repository's private GitHub Packages feed
+  packages: write   # publish the .nupkg to the repository's GitHub Packages feed
 
 jobs:
   release:
@@ -83,16 +83,17 @@ jobs:
             Write-Host "INTERNAL_FEED_URL is not set; skipping the internal feed push."
             exit 0
           }
-          # acapilot is internal only: never publish to the public Chocolatey Community Repository or nuget.org.
+          # The source is public on GitHub, but packages are shared through GitHub Releases and team feeds only:
+          # never publish to the public Chocolatey Community Repository or nuget.org.
           if ($env:INTERNAL_FEED_URL -match '(^|[/.@])(chocolatey\.org|nuget\.org)([/:]|$)') {
-            throw "INTERNAL_FEED_URL points at a public repository ($env:INTERNAL_FEED_URL). acapilot is internal only."
+            throw "INTERNAL_FEED_URL points at a public repository ($env:INTERNAL_FEED_URL). acapilot is not published to public package galleries."
           }
           $version = $env:RELEASE_VERSION.TrimStart('v')
           $package = "artifacts\acapilot.$version.nupkg"
           nuget push $package -Source $env:INTERNAL_FEED_URL -ApiKey $env:INTERNAL_FEED_API_KEY -NonInteractive
           if ($LASTEXITCODE -ne 0) { throw "Pushing $package to the internal feed failed." }
 
-      - name: Publish to GitHub Packages (private to this repository)
+      - name: Publish to GitHub Packages (linked to this repository)
         id: ghpackages
         continue-on-error: true
         shell: pwsh

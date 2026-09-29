@@ -143,7 +143,7 @@ class Acapilot(App):
         result = updates.lookup(source)
         info = None
         if result.latest and updates.is_newer(result.latest, __version__):
-            info = updates.UpdateInfo(__version__, result.latest, updates.upgrade_command(source))
+            info = updates.UpdateInfo(__version__, result.latest, updates.upgrade_command(source, result.latest))
 
         def apply() -> None:
             self.update_info = info
@@ -206,7 +206,7 @@ class Acapilot(App):
             if not ok:
                 return
             try:
-                updates.launch_upgrade(self.config.update_source)
+                updates.launch_upgrade(self.config.update_source, version=info.latest)
             except Exception as exc:
                 self.copy_to_clipboard(info.command)
                 self.notify(f"Could not start the upgrade ({exc}). Command copied to the clipboard.",

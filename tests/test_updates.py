@@ -23,19 +23,19 @@ def fake_run(stdout="", returncode=0, calls=None):
 
 
 def test_version_parsing_and_comparison():
-    assert updates.parse_version("0.9.18") == (0, 9, 18)
+    assert updates.parse_version("0.1.8") == (0, 1, 8)
     assert updates.parse_version("v1.2.3") == (1, 2, 3)
     assert updates.parse_version("1.0.0-beta1") is None and updates.parse_version("") is None
-    assert updates.is_newer("0.9.18", "0.9.17") and updates.is_newer("0.10.0", "0.9.99")
-    assert not updates.is_newer("0.9.17", "0.9.17") and not updates.is_newer("0.9.16", "0.9.17")
-    assert not updates.is_newer("garbage", "0.9.17")
+    assert updates.is_newer("0.1.8", "0.1.7") and updates.is_newer("0.10.0", "0.9.99")
+    assert not updates.is_newer("0.1.7", "0.1.7") and not updates.is_newer("0.1.6", "0.1.7")
+    assert not updates.is_newer("garbage", "0.1.7")
 
 
 def test_latest_version_reads_choco_output_and_picks_highest():
-    out = "other|9.9.9\nacapilot|0.9.17\nacapilot|0.9.18\n"
+    out = "other|9.9.9\nacapilot|0.1.7\nacapilot|0.1.8\n"
     calls = []
     got = updates.latest_version("internal", which=lambda n: "choco", run=fake_run(out, calls=calls))
-    assert got == "0.9.18"
+    assert got == "0.1.8"
     assert calls[0][:2] == ["choco", "search"] and "--source" in calls[0] and "internal" in calls[0]
 
 
@@ -51,11 +51,11 @@ def test_latest_version_is_quiet_when_choco_cannot_answer():
 
 def test_check_only_reports_newer_versions():
     kw = dict(which=lambda n: "choco")
-    info = updates.check("0.9.17", "https://nexus.example/repo", run=fake_run("acapilot|0.9.18"), **kw)
-    assert info and info.latest == "0.9.18"
-    assert info.command == "choco upgrade acapilot -y --source https://nexus.example/repo"
-    assert updates.check("0.9.18", run=fake_run("acapilot|0.9.18"), **kw) is None
-    assert updates.check("0.9.19", run=fake_run("acapilot|0.9.18"), **kw) is None
+    info = updates.check("0.1.7", "https://nexus.example/repo", run=fake_run("acapilot|0.1.8"), **kw)
+    assert info and info.latest == "0.1.8"
+    assert info.command == "choco upgrade acapilot -y --version 0.1.8 --source https://nexus.example/repo"
+    assert updates.check("0.1.8", run=fake_run("acapilot|0.1.8"), **kw) is None
+    assert updates.check("0.1.9", run=fake_run("acapilot|0.1.8"), **kw) is None
 
 
 def test_upgrade_command_rejects_shell_metacharacters():
@@ -106,9 +106,9 @@ def test_header_shows_pending_update_and_u_key_is_wired():
             await pilot.pause(1.5)
             screen = app.screen
             assert dict((label, value) for label, value, _ in screen.info_rows())["Version"].count("↑") == 0
-            app.update_info = updates.UpdateInfo("0.9.17", "0.9.18", "choco upgrade acapilot -y")
+            app.update_info = updates.UpdateInfo("0.1.7", "0.1.8", "choco upgrade acapilot -y")
             version = dict((label, value) for label, value, _ in screen.info_rows())["Version"]
-            assert "0.9.18" in version and "U" in version
+            assert "0.1.8" in version and "U" in version
             before = len(app._notifications)
             await pilot.press("U")
             await pilot.pause(0.3)
@@ -124,8 +124,8 @@ def test_local_package_folders_are_valid_sources():
     assert updates.upgrade_command("https://feed/x?a=1&b=2").endswith('"https://feed/x?a=1&b=2"')
     calls = []
     got = updates.latest_version(r"C:\packages", which=lambda n: "choco",
-                                 run=fake_run("acapilot|0.9.19\n", calls=calls))
-    assert got == "0.9.19" and calls[0][-2:] == ["--source", r"C:\packages"]
+                                 run=fake_run("acapilot|0.1.9\n", calls=calls))
+    assert got == "0.1.9" and calls[0][-2:] == ["--source", r"C:\packages"]
 
 
 def test_lookup_explains_why_nothing_was_found():
@@ -153,7 +153,7 @@ def test_manual_check_says_what_it_found(monkeypatch):
     asyncio.run(scenario(updates.Lookup(latest="0.0.1"), "Newest in 'C:\\packages': 0.0.1"))
     asyncio.run(scenario(updates.Lookup(error="choco search failed: boom"), "Could not check"))
     app = asyncio.run(scenario(updates.Lookup(latest="99.0.0"), "acapilot 99.0.0 is available"))
-    assert app.update_info.command == r"choco upgrade acapilot -y --source C:\packages"
+    assert app.update_info.command == r"choco upgrade acapilot -y --version 99.0.0 --source C:\packages"
 
 
 def test_u_asks_for_the_package_folder_and_saves_it(tmp_path, monkeypatch):
@@ -209,3 +209,20 @@ def test_folder_prompt_rejects_unsafe_values():
             await pilot.pause(0.2)
             assert results == [None]
     asyncio.run(scenario())
+
+
+def test_retired_builds_from_before_0_1_0_are_never_offered():
+    assert updates.is_retired("0.9.25") and updates.is_retired("0.5.0")
+    assert not updates.is_retired("0.1.3") and not updates.is_retired("0.10.0") and not updates.is_retired("1.0.0")
+    feed = "acapilot|0.9.25\nacapilot|0.1.0\nacapilot|0.1.2\n"
+    assert updates.latest_version(which=lambda n: "choco", run=fake_run(feed)) == "0.1.2"
+    only_old = "acapilot|0.9.25\n"
+    assert updates.check("0.1.0", which=lambda n: "choco", run=fake_run(only_old)) is None
+
+
+def test_upgrade_is_pinned_to_the_offered_version():
+    assert updates.upgrade_command("", "0.1.2") == "choco upgrade acapilot -y --version 0.1.2"
+    with pytest.raises(ValueError):
+        updates.upgrade_command("", "0.1.2; calc")
+    script = updates.upgrade_script("internal", 7, "0.1.2")
+    assert "choco upgrade acapilot -y --version 0.1.2 --source internal" in script.splitlines()
