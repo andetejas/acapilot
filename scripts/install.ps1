@@ -158,10 +158,10 @@ $folder = Read-PackageDir
 
 Write-Step "Package folder: $folder"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
-# Versions restarted at 0.1.0. Packages from the retired 0.5-0.9 builds would look "newer" to Chocolatey, so move
-# them into a subfolder (nothing is deleted) where they are no longer part of the source.
-$retired = @(Get-ChildItem -LiteralPath $folder -Filter 'acapilot.0.*.nupkg' -File |
-    Where-Object { $_.BaseName -match '^acapilot\.0\.[5-9]\.\d+$' })
+# Versions restarted at 0.1.0. Packages from the retired 0.5-0.9 builds, and the withdrawn 1.0.0, would look
+# "newer" to Chocolatey, so move them into a subfolder (nothing is deleted) where they are no longer part of the source.
+$retired = @(Get-ChildItem -LiteralPath $folder -Filter 'acapilot.*.nupkg' -File |
+    Where-Object { $_.BaseName -match '^acapilot\.(0\.[5-9]\.\d+|1\.0\.0)$' })
 if ($retired) {
     $archive = Join-Path $folder 'retired-0.9'
     New-Item -ItemType Directory -Force -Path $archive | Out-Null
@@ -179,7 +179,7 @@ Write-Step "Registering the folder as Chocolatey source '$SourceName'"
 if ($LASTEXITCODE -ne 0) { throw "choco source add failed (exit code $LASTEXITCODE)." }
 
 Write-Step "Installing or upgrading acapilot $($package.Version)"
-# --allow-downgrade: going from a retired 0.9.x build to 0.1.x counts as a downgrade to Chocolatey.
+# --allow-downgrade: going from a retired 0.9.x build (or the withdrawn 1.0.0) to 0.1.x is a downgrade to Chocolatey.
 & $choco.Source upgrade acapilot -y --source="$folder" --version="$($package.Version)" --allow-downgrade --no-progress
 if ($LASTEXITCODE -ne 0) { throw "choco upgrade failed (exit code $LASTEXITCODE)." }
 

@@ -18,8 +18,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
@@ -32,8 +32,8 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Build executable
@@ -41,7 +41,7 @@ jobs:
         run: |
           python -m pip install -e . pyinstaller
           pyinstaller acapilot.spec --noconfirm --clean
-      - uses: NuGet/setup-nuget@v2
+      - uses: NuGet/setup-nuget@v3
       - name: Build package and zip, then install it
         shell: pwsh
         run: |

@@ -320,7 +320,8 @@ acapilot uses [semantic versioning](https://semver.org), starting at **0.1.0**:
 | contains `[major]` | major: `0.9.3` → `1.0.0` |
 
 While the version starts with `0.`, the tool is in active development for the team; `1.0.0` marks the first stable
-release. The earlier private builds 0.5–0.9.25 are retired and never offered as upgrades.
+release. Only the pull request title counts: a marker in a commit description inside the pull request is ignored.
+The earlier private builds 0.5–0.9.25 and the mistaken 1.0.0 are withdrawn and never offered as upgrades.
 
 ```mermaid
 flowchart LR

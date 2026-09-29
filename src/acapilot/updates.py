@@ -37,13 +37,26 @@ def parse_version(text: str | None) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.group(1).split(".")) if match else None
 
 
-def is_retired(version: str | None) -> bool:
-    """0.5.x-0.9.x were the private builds before versioning restarted at 0.1.0; never offer them as upgrades.
+# Versions released by mistake and withdrawn: 1.0.0 was bumped by a pull request whose description mentioned
+# "[major]". Never offered as an upgrade, and an install of one is moved back to the current line.
+WITHDRAWN = {(1, 0, 0)}
 
-    Remove this rule before the version line itself reaches 0.5.0.
+
+def is_retired(version: str | None) -> bool:
+    """0.5.x-0.9.x (private builds before versioning restarted at 0.1.0) and withdrawn versions.
+
+    Never offered as upgrades. Remove the 0.5-0.9 rule before the version line itself reaches 0.5.0, and 1.0.0
+    from WITHDRAWN before the first real 1.0.0.
     """
     parsed = parse_version(version)
-    return bool(parsed and parsed[0] == 0 and 5 <= parsed[1] <= 9)
+    return bool(parsed and ((parsed[0] == 0 and 5 <= parsed[1] <= 9) or parsed in WITHDRAWN))
+
+
+def should_offer(latest: str | None, current: str | None) -> bool:
+    """Offer `latest` when it is newer, or when `current` is a retired/withdrawn build (moving back is the fix)."""
+    if not latest or latest.strip() == (current or "").strip():
+        return False
+    return is_newer(latest, current) or (is_retired(current) and not is_retired(latest))
 
 
 def is_newer(latest: str | None, current: str | None) -> bool:
@@ -65,7 +78,7 @@ def _quoted(source: str) -> str:
     return f'"{source}"' if any(ch in source for ch in " &#") else source
 
 
-def upgrade_command(source: str = "", version: str = "") -> str:
+def upgrade_command(source: str = "", version: str = "", allow_downgrade: bool = False) -> str:
     """The command a person could run by hand, also shown in the confirmation dialog.
 
     With a version, the upgrade is pinned to it, so a retired 0.9.x package left in a feed is never picked.
@@ -76,6 +89,7 @@ def upgrade_command(source: str = "", version: str = "") -> str:
         raise ValueError(f"unsupported version: {version!r}")
     source = (source or "").strip()
     return (f"choco upgrade {PACKAGE} -y" + (f" --version {version.strip()}" if version else "")
+            + (" --allow-downgrade" if allow_downgrade and version else "")
             + (f" --source {_quoted(source)}" if source else ""))
 
 
@@ -132,8 +146,8 @@ def _best_version(stdout: str | None) -> str | None:
 def check(current: str, source: str = "", **kw) -> UpdateInfo | None:
     """UpdateInfo when the feed offers a newer version than `current`, otherwise None."""
     latest = latest_version(source, **kw)
-    if latest and is_newer(latest, current):
-        return UpdateInfo(current, latest, upgrade_command(source, latest))
+    if should_offer(latest, current):
+        return UpdateInfo(current, latest, upgrade_command(source, latest, is_retired(current)))
     return None
 
 
@@ -150,9 +164,9 @@ def installed_via_choco(executable: str | None = None) -> bool:
     return exe.startswith(root + os.sep)
 
 
-def upgrade_script(source: str, pid: int, version: str = "") -> str:
+def upgrade_script(source: str, pid: int, version: str = "", allow_downgrade: bool = False) -> str:
     """PowerShell that waits for acapilot to exit, upgrades, and keeps the window open to show the result."""
-    command = upgrade_command(source, version)
+    command = upgrade_command(source, version, allow_downgrade)
     return "\n".join([
         f"Wait-Process -Id {int(pid)} -ErrorAction SilentlyContinue",
         "Write-Host 'Upgrading acapilot...' -ForegroundColor Cyan",
@@ -164,11 +178,12 @@ def upgrade_script(source: str, pid: int, version: str = "") -> str:
     ])
 
 
-def launch_upgrade(source: str = "", pid: int | None = None, version: str = "") -> None:
+def launch_upgrade(source: str = "", pid: int | None = None, version: str = "",
+                   allow_downgrade: bool = False) -> None:
     """Open an elevated PowerShell (UAC prompt) that upgrades once this process has exited."""
     if os.name != "nt":
         raise RuntimeError("automatic upgrade is only available on Windows")
-    script = upgrade_script(source, pid or os.getpid(), version)
+    script = upgrade_script(source, pid or os.getpid(), version, allow_downgrade)
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     outer = (f"Start-Process powershell -Verb RunAs -ArgumentList "
              f"'-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{encoded}'")

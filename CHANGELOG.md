@@ -6,14 +6,19 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
-## 1.0.0
-
+- **1.0.0 was released by mistake and is withdrawn.** The version bump read "[major]" from a commit description
+  inside the pull request instead of only from its title. Only the pull request title counts now, and the version
+  line continues at 0.1.1. The update check never offers 1.0.0, and a 1.0.0 install is offered the current 0.1.x
+  version with `U`; `install.ps1` moves a 1.0.0 package out of the package folder like the retired 0.9.x ones.
+- GitHub Actions use Node.js 24 versions of checkout, setup-python, setup-nuget and the release action (Node.js 20
+  is deprecated on GitHub runners).
 - The app table now reconciles rows in place, preserves selection, and sorts by clicking a column header or using `s` / `S`.
 - Startup can show a local, identity-scoped inventory snapshot while Azure refreshes it; cached data is marked stale and
   excludes revision templates and secret values.
 - `Ctrl+P` searches apps and common app actions. App details refresh during rollouts and for a short period after restart.
 
 ## 0.1.0
+
 - **Versioning restarts at 0.1.0** for the public repository and team rollout. Each merge to `main` now releases the
   next patch version; `[minor]` or `[major]` in the pull request title bumps further.
 - The update check (`U`) ignores the retired 0.5-0.9.x builds and pins the upgrade to the exact version it offers,

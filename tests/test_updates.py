@@ -213,7 +213,7 @@ def test_folder_prompt_rejects_unsafe_values():
 
 def test_retired_builds_from_before_0_1_0_are_never_offered():
     assert updates.is_retired("0.9.25") and updates.is_retired("0.5.0")
-    assert not updates.is_retired("0.1.3") and not updates.is_retired("0.10.0") and not updates.is_retired("1.0.0")
+    assert not updates.is_retired("0.1.3") and not updates.is_retired("0.10.0") and not updates.is_retired("1.0.1")
     feed = "acapilot|0.9.25\nacapilot|0.1.0\nacapilot|0.1.2\n"
     assert updates.latest_version(which=lambda n: "choco", run=fake_run(feed)) == "0.1.2"
     only_old = "acapilot|0.9.25\n"
@@ -226,3 +226,14 @@ def test_upgrade_is_pinned_to_the_offered_version():
         updates.upgrade_command("", "0.1.2; calc")
     script = updates.upgrade_script("internal", 7, "0.1.2")
     assert "choco upgrade acapilot -y --version 0.1.2 --source internal" in script.splitlines()
+
+
+def test_withdrawn_1_0_0_is_never_offered_and_its_installs_move_back():
+    assert updates.is_retired("1.0.0") and not updates.is_retired("0.1.1")
+    assert updates._best_version("acapilot|1.0.0\nacapilot|0.1.1\n") == "0.1.1"
+    assert updates.should_offer("0.1.1", "1.0.0")        # a 1.0.0 install is offered the real line
+    assert updates.should_offer("0.1.1", "0.9.25")
+    assert not updates.should_offer("0.1.1", "0.1.1")
+    assert not updates.should_offer("0.1.0", "0.1.1")    # never an ordinary downgrade
+    assert updates.upgrade_command("", "0.1.1", allow_downgrade=True) == \
+        "choco upgrade acapilot -y --version 0.1.1 --allow-downgrade"
