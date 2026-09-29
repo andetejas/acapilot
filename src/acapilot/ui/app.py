@@ -7,7 +7,7 @@ import time
 import webbrowser
 
 from textual import work
-from textual.app import App
+from textual.app import App, SystemCommand
 from textual.theme import Theme
 
 from .. import __version__, updates
@@ -17,6 +17,9 @@ from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
 from ..util import _p
 from .apps import AppsScreen
 from .chrome import K9sScreen, Pet
+from .describe import DescribeScreen
+from .detail import AppScreen
+from .diagnose import DiagnoseScreen
 from .logs import LogScreen
 
 try:
@@ -97,6 +100,36 @@ class Acapilot(App):
         self.load_context()
         if self.config.check_updates and not self.mock:
             self.check_for_updates()
+
+    def get_system_commands(self, screen):
+        yield from super().get_system_commands(screen)
+        if not isinstance(screen, AppsScreen):
+            return
+        apps_screen = screen
+        yield SystemCommand("Refresh apps", "Reload inventory and statuses", apps_screen.action_reload)
+        yield SystemCommand("Search apps", "Focus app search", apps_screen.action_filter)
+        yield SystemCommand("Show problems", "Filter to apps that need attention",
+                            lambda: apps_screen._set_problems_filter(True))
+        yield SystemCommand("Choose subscriptions", "Change the subscription scope", apps_screen.action_context)
+        yield SystemCommand("Clear filters", "Show all apps and environments", apps_screen.action_clear_filters)
+        yield SystemCommand("Next environment", "Cycle to the next environment", apps_screen.action_cycle_env)
+        yield SystemCommand("Toggle preview", "Show or hide the selected app preview",
+                            apps_screen.action_toggle_preview)
+        for target in apps_screen.all_apps:
+            label = f"{target.name} · {target.env}"
+            yield SystemCommand(f"Open {label}", "Show revisions and replicas",
+                                lambda target=target: self.push_screen(AppScreen(target)))
+            yield SystemCommand(f"Why {label}", "Open the evidence-based diagnosis",
+                                lambda target=target: self.push_screen(DiagnoseScreen(target)))
+            yield SystemCommand(f"Describe {label}", "Show app configuration",
+                                lambda target=target: self.push_screen(DescribeScreen(target)))
+            yield SystemCommand(f"Logs {label}", "Choose a running replica and follow its logs",
+                                lambda target=target: self.first_replica_then(target, "logs"))
+            yield SystemCommand(f"Portal {label}", "Open the app in the Azure portal",
+                                lambda target=target: self.open_portal(target))
+            if target.fqdn:
+                yield SystemCommand(f"URL {label}", "Open the app endpoint",
+                                    lambda target=target: self.open_url(target))
 
     @work(thread=True, group="context", exit_on_error=False)
     def load_context(self) -> None:

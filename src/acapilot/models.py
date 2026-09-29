@@ -30,6 +30,7 @@ class AppInfo:
     error: str = ""
     checked_at: float = 0.0   # time.monotonic() of the last successful revisions read
     stale: bool = False       # the last read failed (for example throttled), so the status shown is older
+    cached_deployed: str = "" # deployment timestamp from the inventory cache; revisions are never cached
 
     @property
     def fingerprint(self) -> tuple[str, str, str, str]:
@@ -53,7 +54,7 @@ class AppInfo:
     def deployed(self) -> str:
         """Creation time of the newest active revision, i.e. when the running version was deployed."""
         times = [str(_p(r, "createdTime")) for r in self.active if _p(r, "createdTime")]
-        return max(times) if times else ""
+        return max(times) if times else self.cached_deployed
 
     def primary_revision(self) -> str:
         act = sorted(self.active, key=lambda r: _p(r, "replicas") or 0, reverse=True)

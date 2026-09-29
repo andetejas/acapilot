@@ -139,6 +139,9 @@ acapilot opens on the **Apps** screen. A typical session:
 | `g` | Search and switch subscription |
 | `e`, `1`–`9`, `0` | Cycle / choose an environment, or all |
 | `/` | Search by app, environment, status, image or region |
+| `Ctrl+P` | Search apps and available app actions |
+| Click a column header | Sort by that column; click again to reverse |
+| `s` / `S` | Cycle sort columns / reverse the current sort |
 | `f` / `F` | Filters (status, environment type, region) / clear search and filters |
 | `p` | Only apps with a problem |
 | `v` | Show or hide the preview panel |
@@ -207,8 +210,12 @@ flowchart LR
    problem, and every `status_refresh` seconds (default 300) for healthy ones. This keeps Azure calls low and avoids
    throttling (HTTP 429). If Azure throttles anyway, acapilot halves its parallel calls, keeps the last known status
    and says so in the status bar.
-4. **Screens.** Details, describe, diagnosis and logs load on demand in background threads, so the UI never blocks.
-5. **Logs.** Streamed from the Container Apps log endpoint; if that is blocked (for example by a corporate proxy),
+4. **Fast startup.** A small local cache can show the last app inventory immediately while Azure refreshes it. Cached
+   rows are marked as old until confirmed. The cache is scoped to the signed-in tenant, user and subscription filter;
+   it contains no revision templates, environment values or secrets and expires after 30 days.
+5. **Screens.** Details, describe, diagnosis and logs load on demand in background threads, so the UI never blocks.
+   App details follow a restart or deployment while it is changing, then stop polling after it settles.
+6. **Logs.** Streamed from the Container Apps log endpoint; if that is blocked (for example by a corporate proxy),
    acapilot falls back to `az containerapp logs show`, keeping TLS verification on.
 
 ### Code layout

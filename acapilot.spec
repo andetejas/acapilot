@@ -29,6 +29,7 @@ a = Analysis(
         "acapilot.cli",
         "acapilot.azure",
         "acapilot.config",
+        "acapilot.inventory_cache",
         "acapilot.logs",
         "acapilot.models",
         "acapilot.terminal",

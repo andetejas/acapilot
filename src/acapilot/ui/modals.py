@@ -20,6 +20,8 @@ class HelpScreen(ModalScreen):
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
                        ("/", "search by app, environment, status, image or region"),
+                       ("ctrl+p", "search apps and app actions"), ("click headers / s", "sort rows"),
+                       ("s / S", "cycle sort field / reverse sort order"),
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
                        (":", "command: sub <name>, environment, all, problems, help, quit"),

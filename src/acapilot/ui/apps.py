@@ -15,6 +15,7 @@ from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Input, Static
 
 from .. import __version__ as VERSION
+from .. import inventory_cache
 from ..azure import AzureError
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
@@ -58,6 +59,8 @@ class AppsScreen(K9sScreen):
         Binding("o", "portal", "Portal"),
         Binding("u", "url", "URL"),
         Binding("r", "reload", "Refresh"),
+        Binding("s", "cycle_sort", "Sort"),
+        Binding("S", "reverse_sort", "Reverse sort", show=False),
         Binding("escape", "clear_filter", "Clear", show=False),
         Binding("colon", "command", "Command", show=False),
         Binding("question_mark", "help", "Help", show=False),
@@ -87,6 +90,12 @@ class AppsScreen(K9sScreen):
         self.sub_ids: list[str] | None = None
         self._updates: deque[AppInfo] = deque()   # filled by worker threads, drained on the UI thread
         self._last_load = 0.0
+        self.sort_column: str | None = None
+        self.sort_reverse = False
+        self._cache_identity = "-"
+        self._cache_saved_at = 0.0
+        self._cache_dirty = False
+        self._rendered_cells: dict[str, dict] = {}
 
     @property
     def problems_only(self) -> bool:
@@ -171,6 +180,7 @@ class AppsScreen(K9sScreen):
             optional = []  # Azure is refusing calls: keep the last known status and read it later
         targets = must + optional
         if not targets:
+            self._save_inventory_cache()
             call(self._loaded, 0.0)
             return
         call(self._set_pending, len(targets))
@@ -180,6 +190,7 @@ class AppsScreen(K9sScreen):
             if app.id in optional_ids and throttled(15):
                 self._updates.append(app)   # skipped this round; counts as done for the progress bar
                 return
+            before = (app.status, app.replicas, app.deployed)
             try:
                 app.apply_revisions(az.revisions(app.id))
                 app.checked_at, app.stale = time.monotonic(), False
@@ -189,12 +200,24 @@ class AppsScreen(K9sScreen):
                 else:  # keep the last known status, marked as older, instead of flipping to UNKNOWN
                     app.stale, app.error = True, str(exc)
                 app.checked_at = time.monotonic()
+            if before != (app.status, app.replicas, app.deployed):
+                self._cache_dirty = True
             self._updates.append(app)
 
         started = time.time()
         with ThreadPoolExecutor(max_workers=self.app.parallel) as pool:
             list(pool.map(fetch, targets))
+        self._save_inventory_cache()
         call(self._loaded, time.time() - started)
+
+    def _save_inventory_cache(self) -> None:
+        if not self._cache_dirty:
+            return
+        try:
+            self._cache_dirty = not inventory_cache.save(
+                self._cache_identity, self.app.subscription_filter, self.sub_ids or [], self.all_apps)
+        except OSError:
+            pass
 
     def _set_pending(self, count: int) -> None:
         self.pending = count
@@ -207,6 +230,29 @@ class AppsScreen(K9sScreen):
         call(self.app._pet_react, "working", 60.0)
         call(self._set_status_message, "loading container apps…")
         try:
+            if not self.app.mock:
+                identity_key = getattr(az, "identity_key", lambda: "-")()
+                self._cache_identity = identity_key
+                cached = inventory_cache.load(identity_key, self.app.subscription_filter) if not self.all_apps else None
+                if cached:
+                    cached_apps = []
+                    for item in cached["apps"]:
+                        graph_row = {target: item.get(source) for target, source in (
+                            ("id", "id"), ("name", "name"), ("env", "env"), ("resourceGroup", "rg"),
+                            ("subscriptionId", "sub"), ("location", "location"), ("prov", "prov"),
+                            ("running", "running"), ("latest", "latest"), ("ready", "ready"),
+                            ("fqdn", "fqdn"), ("eventStream", "event_stream"), ("image", "image"),
+                            ("envType", "env_type"), ("containerCount", "container_count"))}
+                        app = AppInfo.from_graph(graph_row)
+                        app.status = item.get("status", PENDING)
+                        app.replicas = item.get("replicas")
+                        app.cached_deployed = item.get("deployed", "")
+                        app.stale = True
+                        cached_apps.append(app)
+                    self.sub_ids = cached.get("subscription_ids") or None
+                    self._cache_identity = identity_key
+                    self._cache_saved_at = cached.get("saved_at", 0.0)
+                    call(self._set_cached_apps, cached_apps, cached.get("saved_at", 0.0))
             if self.sub_ids is None:
                 subs = az.subscriptions()
                 wanted = [s.lower() for s in self.app.subscription_filter]
@@ -229,11 +275,18 @@ class AppsScreen(K9sScreen):
 
         previous = self.by_id
         apps = sorted((AppInfo.from_graph(r) for r in rows), key=lambda a: (a.env, a.name))
+        fields = inventory_cache.FIELDS
+        if len(apps) != len(previous) or any(
+                app.id not in previous or any(getattr(app, field) != getattr(previous[app.id], field)
+                                               for field in fields)
+                for app in apps):
+            self._cache_dirty = True
         for a in apps:  # keep last known status while refreshing, avoids flicker
             if a.id in previous:
                 old = previous[a.id]
                 a.status, a.replicas, a.revisions, a.error = old.status, old.replicas, old.revisions, old.error
                 a.stale = old.stale
+                a.cached_deployed = old.cached_deployed
                 # unchanged in the list -> the revisions read so far still counts; changed -> read again now
                 a.checked_at = old.checked_at if old.fingerprint == a.fingerprint else 0.0
         call(self._set_apps, apps)
@@ -246,7 +299,13 @@ class AppsScreen(K9sScreen):
         if self.env_hint and not self.env_choice:
             self.env_choice = next((e for e in self.envs if self.env_hint in e.lower()), "")
             self.env_hint = ""
-        self._rebuild()
+        self._sync_table()
+        self._refresh_list_chrome()
+
+    def _set_cached_apps(self, apps: list[AppInfo], saved_at: float) -> None:
+        self._set_apps(apps)
+        age_seconds = max(0, int(time.time() - saved_at))
+        self._set_status_message(f"showing saved app list from {age_seconds // 60}m ago · refreshing from Azure…")
 
     def _drain_updates(self) -> None:
         """Apply the status results the worker threads queued, in one go on the UI thread."""
@@ -255,22 +314,15 @@ class AppsScreen(K9sScreen):
 
     def _app_updated(self, app: AppInfo) -> None:
         self.pending = max(self.pending - 1, 0)
-        table = self.query_one("#apps", DataTable)
-        if self.status_filter or self.type_filter or self.region_filter or self.query_text:
-            self._dirty = True          # rebuilt at most a few times a second by _flush
-        elif app.id in table.rows:
-            cells = self._cells(app)
-            for key in self._columns:
-                table.update_cell(app.id, key, cells[key])
-        if app.id == self._selected_id():
-            self._update_preview()
+        self._dirty = True
         self._status_dirty = True
 
     def _flush(self) -> None:
         self._drain_updates()
         if self._dirty:
             self._dirty = False
-            self._rebuild()
+            self._sync_table()
+            self._refresh_list_chrome()
         elif self._status_dirty:
             self._update_statusbar()
             self.refresh_chrome()
@@ -280,6 +332,8 @@ class AppsScreen(K9sScreen):
         self._drain_updates()
         self.pending = 0
         self.last_loaded = datetime.now().strftime("%H:%M:%S")
+        if not any(a.stale for a in self.all_apps):
+            self._cache_saved_at = 0.0
         # if Azure needed longer than the refresh interval, slow down instead of piling up calls
         if seconds > self.app.refresh_secs and self.app.refresh_secs < 300:
             self.app.refresh_secs = min(int(seconds * 1.5), 300)
@@ -307,11 +361,23 @@ class AppsScreen(K9sScreen):
                 continue
             yield a
 
+    def _refresh_list_chrome(self) -> None:
+        scope = self.env_choice or "all"
+        if self.query_text:
+            scope += f" · /{self.query_text}"
+        table = self.query_one("#apps", DataTable)
+        self.set_frame("apps", scope, table.row_count)
+        self._update_pills()
+        self._update_preview()
+        self._update_statusbar()
+        self.refresh_chrome()
+
     @staticmethod
     def _cells(a: AppInfo) -> dict:
         deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
         if a.stale:
-            detail = Text("last known status; Azure was busy", style="yellow")
+            note = "cached status; refreshing" if not a.revisions else "last known status; Azure was busy"
+            detail = Text(note, style="yellow")
         else:
             detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
         tag = image_tag(a.image, a.name) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
@@ -324,6 +390,8 @@ class AppsScreen(K9sScreen):
         wanted = tuple(key for _, key, _ in COLUMNS if not (key == "env" and self.env_choice))
         if wanted == self._columns:
             return False
+        if self.sort_column and self.sort_column not in wanted:
+            self.sort_column = None
         table = self.query_one("#apps", DataTable)
         table.clear(columns=True)
         for label, key, width in COLUMNS:
@@ -332,24 +400,82 @@ class AppsScreen(K9sScreen):
         self._columns = wanted
         return True
 
-    def _rebuild(self) -> None:
+    def _sort_value(self, column: str, value):
+        text = str(value).strip()
+        if column == "status":
+            return SEVERITY.get(text.split()[-1] if text else "", 99)
+        if column == "replicas":
+            try:
+                return int(text)
+            except ValueError:
+                return 10**9
+        if column == "deployed":
+            unit = text.split()[0] if text and text != "-" else ""
+            try:
+                amount, suffix = int(unit[:-1]), unit[-1]
+                return amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[suffix]
+            except (ValueError, KeyError, IndexError):
+                return 10**18
+        return text.casefold()
+
+    def _sort_table(self, table: DataTable) -> None:
+        selected = self._selected_id()
+        if self.sort_column:
+            column = self.sort_column
+            table.sort(column, key=lambda value: self._sort_value(column, value), reverse=self.sort_reverse)
+        elif "env" in self._columns:
+            table.sort("env", "name")
+        else:
+            table.sort("name")
+        if selected and selected in table.rows:
+            table.move_cursor(row=table.get_row_index(selected))
+
+    def _sync_table(self) -> None:
+        """Reconcile visible rows by key instead of clearing the table on every refresh."""
         table = self.query_one("#apps", DataTable)
-        keep = self._selected_id()
-        self._ensure_columns()
-        table.clear()
-        for a in self._visible():
-            cells = self._cells(a)
-            table.add_row(*(cells[k] for k in self._columns), key=a.id)
-        if keep and keep in table.rows:
-            table.move_cursor(row=table.get_row_index(keep))
-        scope = self.env_choice or "all"
-        if self.query_text:
-            scope += f" · /{self.query_text}"
-        self.set_frame("apps", scope, table.row_count)
-        self._update_pills()
-        self._update_preview()
-        self._update_statusbar()
-        self.refresh_chrome()
+        selected = self._selected_id()
+        old_cursor = table.cursor_row
+        columns_changed = self._ensure_columns()
+        visible = {app.id: app for app in self._visible()}
+        needs_sort = columns_changed
+        if columns_changed:
+            table.clear()
+            self._rendered_cells.clear()
+        else:
+            for row_key in list(table.rows):
+                if row_key.value not in visible:
+                    table.remove_row(row_key)
+                    self._rendered_cells.pop(row_key.value, None)
+        for app in visible.values():
+            cells = self._cells(app)
+            if app.id in table.rows:
+                for key in self._columns:
+                    if cells[key] != self._rendered_cells.get(app.id, {}).get(key):
+                        table.update_cell(app.id, key, cells[key])
+                        if key == self.sort_column:
+                            needs_sort = True
+            else:
+                table.add_row(*(cells[key] for key in self._columns), key=app.id)
+                needs_sort = True
+            self._rendered_cells[app.id] = cells
+        if needs_sort:
+            self._sort_table(table)
+        if (not selected or selected not in table.rows) and table.row_count:
+            table.move_cursor(row=min(old_cursor, table.row_count - 1))
+
+    @on(DataTable.HeaderSelected, "#apps")
+    def _header_selected(self, event: DataTable.HeaderSelected) -> None:
+        column = str(event.column_key.value)
+        if self.sort_column == column:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_column, self.sort_reverse = column, False
+        self._sort_table(self.query_one("#apps", DataTable))
+        self._refresh_list_chrome()
+
+    def _rebuild(self) -> None:
+        self._sync_table()
+        self._refresh_list_chrome()
 
     # ---- filter bar and preview
     def _filter_label(self, key: str) -> str:
@@ -396,7 +522,9 @@ class AppsScreen(K9sScreen):
         t.append("\n")
         t.append("Revisions   ", style=C_LABEL)
         active = sorted(app.active, key=lambda r: -(_p(r, "trafficWeight") or 0))
-        if active:
+        if app.stale and not app.revisions:
+            t.append("cached status; waiting for live revision data", style="yellow")
+        elif active:
             parts = []
             for r in active[:4]:
                 health = _p(r, "healthState") or "-"
@@ -524,7 +652,14 @@ class AppsScreen(K9sScreen):
             info.append(f"checking {self.pending} app(s)…")
         elif self.last_loaded:
             info.append(f"updated {self.last_loaded}")
+        if any(a.stale for a in self.all_apps):
+            info.append("some status is cached or older")
+        if self._cache_saved_at and any(a.stale for a in self.all_apps):
+            age_seconds = max(0, int(time.time() - self._cache_saved_at))
+            info.append(f"saved list {age_seconds // 60}m ago")
         info.append(f"refresh {self.app.refresh_secs}s")
+        if self.sort_column:
+            info.append(f"sort {self.sort_column}{' desc' if self.sort_reverse else ' asc'}")
         subs = len(self.sub_ids or [])
         info.append(f"{len(self.all_apps)} apps in {subs} subscription{'s' if subs != 1 else ''}")
         if hasattr(az, "calls"):
@@ -679,14 +814,34 @@ class AppsScreen(K9sScreen):
         self.fetch_statuses()
 
     def action_problems(self) -> None:
-        self.problems_only = not self.problems_only
-        self._rebuild()
+        self._set_problems_filter(not self.problems_only)
         if self.problems_only:
             shown = len(list(self._visible()))
-            self.app.notify(f"Problems only: {shown} app(s) that are not UP or IDLE"
+            self.app.notify(f"Problems only: {shown} app(s) that are not UP, IDLE or DEPLOYING"
                             if shown else "Problems only: nothing is broken right now", timeout=5)
         else:
             self.app.notify("Showing all apps", timeout=3)
+
+    def _set_problems_filter(self, enabled: bool) -> None:
+        self.problems_only = enabled
+        self._rebuild()
+
+    def action_cycle_sort(self) -> None:
+        if not self._columns:
+            return
+        index = self._columns.index(self.sort_column) if self.sort_column in self._columns else -1
+        self.sort_column = self._columns[(index + 1) % len(self._columns)]
+        self.sort_reverse = False
+        self._sort_table(self.query_one("#apps", DataTable))
+        self._refresh_list_chrome()
+
+    def action_reverse_sort(self) -> None:
+        if not self.sort_column:
+            self.action_cycle_sort()
+            return
+        self.sort_reverse = not self.sort_reverse
+        self._sort_table(self.query_one("#apps", DataTable))
+        self._refresh_list_chrome()
 
     def action_reload(self) -> None:
         """r: read every app's revisions now, not only the changed or stale ones."""

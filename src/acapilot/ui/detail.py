@@ -1,6 +1,7 @@
 """One app: its revisions, replicas and containers."""
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -46,6 +47,14 @@ class AppScreen(K9sScreen):
         self.target = target
         self.show_all = False
         self.meta: dict[str, tuple[str, str | None, str | None]] = {}
+        self._row_values: dict[str, tuple] = {}
+        self._load_lock = threading.Lock()
+        self._loading = False
+        self._watching = self.target.status == "DEPLOYING" or self.target.latest != self.target.ready
+        self._restart_watch_until = 0.0
+        self._stable_checks = 0
+        self._poll_delay = 5.0
+        self._retry_at = 0.0
 
     def compose(self) -> ComposeResult:
         yield from self.chrome()
@@ -66,6 +75,7 @@ class AppScreen(K9sScreen):
         self.set_frame("replicas", self.target.name)
         self._note("loading revisions and replicas…")
         self.load()
+        self.set_interval(5.0, self._poll_live)
 
     @property
     def CRUMBS(self):
@@ -99,17 +109,31 @@ class AppScreen(K9sScreen):
         t.append("d: service / containers / env vars / secrets", style="dim")
         self.query_one("#info", Static).update(t)
 
-    def _note(self, message: str, style: str = "dim") -> None:
+    def _note(self, message: str, style: str = "dim", preserve: bool = False) -> None:
         """One row that says what is going on, so the table is never silently empty."""
         table = self.query_one("#replicas", DataTable)
-        table.clear()
-        table.add_row(Text("…", style=style), "", "", "", Text(message, style=style),
-                      "", "", "", "", "", "")
+        if not preserve:
+            table.clear()
+            self.meta.clear()
+            self._row_values.clear()
+            table.add_row(Text("…", style=style), "", "", "", Text(message, style=style),
+                          "", "", "", "", "", "", key="__loading__")
         self.query_one("#frame").border_subtitle = message
 
     @work(thread=True, exclusive=True, group="replicas", exit_on_error=False)
     def load(self) -> None:
+        with self._load_lock:
+            if self._loading:
+                return
+            self._loading = True
+        try:
+            self._fetch_and_render()
+        finally:
+            self.app.call_from_thread(self._finish_load)
+
+    def _fetch_and_render(self) -> None:
         az, a, call = self.app.az, self.target, self.app.call_from_thread
+        call(self._note, f"{len(a.active)} active revision(s), refreshing…", "dim", bool(a.revisions))
         try:
             a.apply_revisions(az.revisions(a.id))
             a.checked_at, a.stale = time.monotonic(), False
@@ -118,8 +142,9 @@ class AppScreen(K9sScreen):
             call(self._render_info)
             call(self._note, f"could not read revisions: {exc}", C_ALERT)
             call(self.app.notify, f"{a.name}: {exc}", severity="error", timeout=15)
+            call(self._watch_failed)
             return
-        call(self._note, f"{len(a.active)} active revision(s), reading replicas…")
+        call(self._note, f"{len(a.active)} active revision(s), reading replicas…", "dim", bool(a.revisions))
         revs = sorted(a.revisions if self.show_all else a.active,
                       key=lambda r: _p(r, "createdTime") or "", reverse=True)
 
@@ -137,12 +162,52 @@ class AppScreen(K9sScreen):
         call(self.app.notify, f"{a.name}: {len(revs)} revision(s)"
              + (" including inactive" if self.show_all else ""), timeout=4)
 
+    def _finish_load(self) -> None:
+        with self._load_lock:
+            self._loading = False
+
+    def _begin_restart_watch(self) -> None:
+        self._watching = True
+        self._restart_watch_until = time.monotonic() + 180
+        self._stable_checks = 0
+
+    def _poll_live(self) -> None:
+        if not self._watching or self.app.screen is not self or time.monotonic() < self._retry_at:
+            return
+        with self._load_lock:
+            if self._loading:
+                return
+        self.load()
+
+    def _watch_after_refresh(self) -> None:
+        self._poll_delay, self._retry_at = 5.0, 0.0
+        deploying = self.target.status == "DEPLOYING" or bool(
+            self.target.latest and self.target.ready and self.target.latest != self.target.ready)
+        if deploying:
+            self._watching = True
+            self._restart_watch_until = 0.0
+            self._stable_checks = 0
+        elif self._watching and self._restart_watch_until:
+            if time.monotonic() >= self._restart_watch_until:
+                self._restart_watch_until = 0.0
+                self._watching = False
+        elif self._watching:
+            self._stable_checks += 1
+            if self._stable_checks >= 2:
+                self._watching = False
+
+    def _watch_failed(self) -> None:
+        self._retry_at = time.monotonic() + self._poll_delay
+        self._poll_delay = min(self._poll_delay * 2, 60.0)
+
     def _fill(self, results) -> None:
         self._render_info()
         self.refresh_chrome()
         table = self.query_one("#replicas", DataTable)
-        table.clear()
-        self.meta.clear()
+        selected = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value if table.row_count else None
+        old_cursor = table.cursor_row
+        rows: dict[str, tuple] = {}
+        new_meta: dict[str, tuple[str, str | None, str | None]] = {}
         for rev, replicas, err in results:
             name = rev["name"]
             template = _p(rev, "template") or {}
@@ -157,9 +222,9 @@ class AppScreen(K9sScreen):
                     "no replicas (scaled to zero)" if active == "yes" else "inactive", style="dim")
                 key = f"{name}|-|-"
                 first_image = next(iter(images.values()), "")
-                table.add_row(name, active, traffic, health_t, "-", note, short_image(first_image),
-                              str(_p(rev, "runningState") or "-"), "-", "-", age(_p(rev, "createdTime")), key=key)
-                self.meta[key] = (name, None, None)
+                rows[key] = (name, active, traffic, health_t, "-", note, short_image(first_image),
+                             str(_p(rev, "runningState") or "-"), "-", "-", age(_p(rev, "createdTime")))
+                new_meta[key] = (name, None, None)
                 continue
             for rep in replicas:
                 containers = _p(rep, "containers") or [{"name": "-"}]
@@ -167,23 +232,42 @@ class AppScreen(K9sScreen):
                     key = f"{name}|{rep['name']}|{c.get('name')}"
                     state = c.get("runningState") or _p(rep, "runningState") or "-"
                     restarts = int(c.get("restartCount") or 0)
-                    table.add_row(
+                    rows[key] = (
                         name, active, traffic, health_t, rep["name"], c.get("name", "-"),
                         short_image(images.get(c.get("name")) or self.target.image),
                         Text(state, style="green" if state == "Running" else "yellow"),
                         Text("✓", style="green") if c.get("ready") else Text("✗", style="red"),
                         Text(str(restarts), style="red" if restarts else ""),
-                        age(_p(rep, "createdTime")), key=key)
-                    self.meta[key] = (name, rep["name"], c.get("name"))
-        if not table.row_count:
+                        age(_p(rep, "createdTime")))
+                    new_meta[key] = (name, rep["name"], c.get("name"))
+        if not rows:
             hint = ("no revisions returned — the app may have been deleted, or you lack permission"
                     if not self.show_all else "no revisions at all for this app")
-            table.add_row(Text("!", style=C_ALERT), "", "", "", Text(hint, style=C_ALERT),
-                          "", "", "", "", "", "")
+            rows["__empty__"] = (Text("!", style=C_ALERT), "", "", "", Text(hint, style=C_ALERT),
+                                 "", "", "", "", "", "")
+        for row_key in list(table.rows):
+            if row_key.value not in rows:
+                table.remove_row(row_key)
+                self._row_values.pop(row_key.value, None)
+        for key, values in rows.items():
+            previous = self._row_values.get(key)
+            if key in table.rows:
+                for index, value in enumerate(values):
+                    if previous is None or value != previous[index]:
+                        table.update_cell(key, table.ordered_columns[index].key, value)
+            else:
+                table.add_row(*values, key=key)
+            self._row_values[key] = values
+        self.meta = new_meta
+        if selected and selected in table.rows:
+            table.move_cursor(row=table.get_row_index(selected))
+        elif table.row_count:
+            table.move_cursor(row=min(old_cursor, table.row_count - 1))
         self.set_frame("replicas", f"{self.target.name}{' · all revisions' if self.show_all else ''}",
                        table.row_count)
         self.query_one("#frame").border_subtitle = (
             f"{'all' if self.show_all else 'active'} revisions · updated {datetime.now():%H:%M:%S}")
+        self._watch_after_refresh()
 
     def _selected_meta(self, need_replica: bool = True):
         table = self.query_one("#replicas", DataTable)
@@ -236,6 +320,7 @@ class AppScreen(K9sScreen):
     def _restart(self, rev: str) -> None:
         try:
             self.app.az.restart_revision(self.target.id, rev)
+            self.app.call_from_thread(self._begin_restart_watch)
             self.app.call_from_thread(self.app.notify, f"Restart requested for {rev}")
         except Exception as exc:
             self.app.call_from_thread(self.app.notify, f"Restart failed: {exc}", severity="error", timeout=15)

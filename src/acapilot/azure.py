@@ -252,6 +252,16 @@ class AzureClient:
         except Exception:
             return "-"
 
+    def identity_key(self) -> str:
+        """Stable per-tenant cache identity; unlike the display name, it distinguishes guest tenants."""
+        try:
+            claims = self._auth()["Authorization"].split()[1].split(".")[1]
+            data = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+            tenant, principal = data.get("tid"), data.get("oid") or data.get("upn") or data.get("appid")
+            return f"{tenant}:{principal}" if tenant and principal else "-"
+        except Exception:
+            return "-"
+
     def subscriptions(self, max_age: float = 60.0) -> list[dict]:
         """Return enabled subscriptions, avoiding duplicate concurrent ARM calls."""
         now = time.monotonic()

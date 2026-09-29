@@ -6,8 +6,12 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
-## 0.1.0
+- The app table now reconciles rows in place, preserves selection, and sorts by clicking a column header or using `s` / `S`.
+- Startup can show a local, identity-scoped inventory snapshot while Azure refreshes it; cached data is marked stale and
+  excludes revision templates and secret values.
+- `Ctrl+P` searches apps and common app actions. App details refresh during rollouts and for a short period after restart.
 
+## 0.1.0
 - **Versioning restarts at 0.1.0** for the public repository and team rollout. Each merge to `main` now releases the
   next patch version; `[minor]` or `[major]` in the pull request title bumps further.
 - The update check (`U`) ignores the retired 0.5-0.9.x builds and pins the upgrade to the exact version it offers,
