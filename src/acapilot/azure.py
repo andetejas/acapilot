@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -64,6 +65,75 @@ class ThrottledError(AzureError):
     """Azure kept answering 429 Too Many Requests after every retry."""
 
 
+class AuthExpiredError(AzureError):
+    """The Azure CLI sign-in is missing or expired: nothing works until the user signs in again."""
+
+
+class CliMissingError(AzureError):
+    """The Azure CLI (az) is not installed or not on PATH."""
+
+
+SIGN_IN_AGAIN = "Your Azure sign-in has expired or is missing. Press L in acapilot (or run 'acapilot --login')."
+_EXPIRED = re.compile(r"az login|AADSTS\d+|refresh token.{0,40}expired|expired.{0,40}token|interaction[_ ]required|"
+                      r"ExpiredAuthenticationToken|InvalidAuthenticationToken|not logged in|no subscriptions? found|"
+                      r"please run .?az login|Please login|MFA|multi-factor", re.I)
+_CLI_MISSING = re.compile(r"Azure CLI not found|'az' is not recognized|az: (command )?not found|No such file.{0,40}az",
+                          re.I)
+
+
+def auth_problem(text: str) -> str:
+    """'cli-missing', 'expired' or '' for an error message from AzureCliCredential or ARM."""
+    text = text or ""
+    if _CLI_MISSING.search(text):
+        return "cli-missing"
+    if _EXPIRED.search(text):
+        return "expired"
+    return ""
+
+
+_ACCESS_PROBLEM = re.compile(r"Authoriz|Forbidden|\b403\b|SubscriptionNotFound|InvalidSubscription|"
+                             r"subscription.{0,60}(not found|disabled|could not be found|access)|does not have access",
+                             re.I)
+
+
+def graph_resilient(az, query: str, subscription_ids: list[str], workers: int = 4) -> tuple[list[dict], dict]:
+    """Resource Graph over all subscriptions; when that fails, ask each subscription on its own.
+
+    One subscription you lost access to (or that is disabled) must not hide the apps of all the others.
+    Returns (rows, {subscription id: error}). Throttling, sign-in and network errors are raised as they are,
+    because asking each subscription separately would only make them worse.
+    """
+    try:
+        return az.graph(query, subscription_ids), {}
+    except (ThrottledError, AuthExpiredError, CliMissingError):
+        raise
+    except AzureError as exc:
+        # Only an access problem is worth asking subscription by subscription; a bad query fails everywhere.
+        if len(subscription_ids) < 2 or not _ACCESS_PROBLEM.search(str(exc)):
+            raise
+        first = exc
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(sub: str):
+        try:
+            return sub, az.graph(query, [sub]), ""
+        except (ThrottledError, AuthExpiredError, CliMissingError):
+            raise
+        except AzureError as exc:
+            return sub, [], str(exc)
+
+    rows, failed = [], {}
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(subscription_ids)))) as pool:
+        for sub, sub_rows, error in pool.map(one, subscription_ids):
+            rows.extend(sub_rows)
+            if error:
+                failed[sub] = error
+    if len(failed) == len(subscription_ids):
+        raise first
+    return rows, failed
+
+
 # Headers where ARM reports how many reads are left before throttling starts.
 ARM_QUOTA_HEADERS = ("x-ms-ratelimit-remaining-subscription-reads", "x-ms-ratelimit-remaining-tenant-reads")
 QUOTA_LOW = 25  # below this many remaining ARM reads, slow down before Azure starts refusing
@@ -110,14 +180,34 @@ class AzureClient:
         self.calls = 0        # for the header, so you can see how hard we hit ARM
         self.throttled = 0
 
+    AUTH_RETRY_SECONDS = 30  # after a failed sign-in check, do not start the Azure CLI again for this long
+
     def _auth(self) -> dict:
         with self._lock:
             if self._token is None or self._token.expires_on - 300 < time.time():
+                failed = getattr(self, "_auth_failure", None)
+                if failed and time.monotonic() - failed[0] < self.AUTH_RETRY_SECONDS:
+                    raise failed[1]   # every call would fail the same way: answer at once, no az process
                 try:
                     self._token = self._cred.get_token(f"{ARM}/.default")
                 except Exception as exc:
-                    raise AzureError(f"No Azure CLI token, run 'az login' ({exc})") from exc
+                    kind = auth_problem(str(exc))
+                    if kind == "cli-missing":
+                        error: AzureError = CliMissingError("The Azure CLI (az) was not found. Install it from "
+                                                            "https://aka.ms/installazurecliwindows, then sign in.")
+                    elif kind == "expired":
+                        error = AuthExpiredError(SIGN_IN_AGAIN)
+                    else:
+                        error = AzureError(f"No Azure CLI token, run 'az login' ({exc})")
+                    self._auth_failure = (time.monotonic(), error)
+                    raise error from exc
+                self._auth_failure = None
             return {"Authorization": "Bearer " + self._token.token}
+
+    def reset_auth(self) -> None:
+        """After signing in again: forget the old token and the remembered failure."""
+        with self._lock:
+            self._token, self._auth_failure = None, None
 
     RETRY_CODES = (429, 500, 502, 503, 504)
 
@@ -217,6 +307,11 @@ class AzureClient:
                                 self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
                         else:
                             delay = min(2 ** attempt, 8) + random.uniform(0.0, 0.25)
+                    elif resp.status_code == 401:
+                        with self._lock:
+                            self._token = None   # the next call asks the Azure CLI for a fresh token
+                        text = _error_text(resp)
+                        raise AuthExpiredError(SIGN_IN_AGAIN if auth_problem(text) else text)
                     elif resp.status_code >= 400:
                         raise (ThrottledError if resp.status_code == 429 else AzureError)(_error_text(resp))
                     else:

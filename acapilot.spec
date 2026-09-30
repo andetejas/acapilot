@@ -39,6 +39,8 @@ a = Analysis(
         "acapilot.updates",
         "acapilot.diagnose",
         "acapilot.compare",
+        "acapilot.crash",
+        "acapilot.doctor",
         "acapilot.evidence",
         "acapilot.branding",
         "acapilot.constants",

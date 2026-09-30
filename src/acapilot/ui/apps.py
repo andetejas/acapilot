@@ -16,7 +16,7 @@ from textual.widgets import DataTable, Input, Static
 
 from .. import __version__ as VERSION
 from .. import inventory_cache
-from ..azure import AzureError
+from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilient
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
@@ -98,6 +98,9 @@ class AppsScreen(K9sScreen):
         self._cache_saved_at = 0.0
         self._cache_dirty = False
         self._rendered_cells: dict[str, dict] = {}
+        self.failed_subs: dict[str, str] = {}   # subscription id -> why it could not be listed this time
+        self._busy_since = 0.0                  # when the running refresh started (0 when idle), for the watchdog
+        self._generation = 0                    # bumped by the watchdog so a stuck refresh cannot apply old results
 
     @property
     def problems_only(self) -> bool:
@@ -134,7 +137,12 @@ class AppsScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
 
+    WATCHDOG_SECONDS = 180  # a refresh that takes longer than this is abandoned and started again
+
     def _tick(self) -> None:
+        if self._busy_since and time.monotonic() - self._busy_since > self.WATCHDOG_SECONDS:
+            self._restart_stuck_refresh()
+            return
         due = time.monotonic() - self._last_load >= self.app.refresh_secs
         if due and self.app.screen is self and self.pending == 0:
             self._last_load = time.monotonic()
@@ -174,11 +182,12 @@ class AppsScreen(K9sScreen):
         return must, optional
 
     @work(thread=True, exclusive=True, group="status", exit_on_error=False)
-    def fetch_statuses(self, refresh_all: bool = False) -> None:
+    def fetch_statuses(self, refresh_all: bool = False, generation: int | None = None) -> None:
         az, call = self.app.az, self.app.call_from_thread
+        generation = self._generation if generation is None else generation
         must, optional = self._plan_status_reads(refresh_all)
         throttled = getattr(az, "throttled_recently", lambda *a: False)
-        if optional and throttled(60):
+        if optional and (throttled(60) or self.app.auth_expired):
             optional = []  # Azure is refusing calls: keep the last known status and read it later
         targets = must + optional
         if not targets:
@@ -197,6 +206,8 @@ class AppsScreen(K9sScreen):
                 app.apply_revisions(az.revisions(app.id))
                 app.checked_at, app.stale = time.monotonic(), False
             except Exception as exc:
+                if isinstance(exc, (AuthExpiredError, CliMissingError)) and not self.app.auth_expired:
+                    call(self.app.report_azure_error, exc)
                 if app.status in (PENDING, "UNKNOWN"):
                     app.status, app.error = "UNKNOWN", str(exc)
                 else:  # keep the last known status, marked as older, instead of flipping to UNKNOWN
@@ -209,6 +220,8 @@ class AppsScreen(K9sScreen):
         started = time.time()
         with ThreadPoolExecutor(max_workers=self.app.parallel) as pool:
             list(pool.map(fetch, targets))
+        if generation != self._generation:
+            return  # the watchdog gave up on this refresh and started a new one
         self._save_inventory_cache()
         call(self._loaded, time.time() - started)
 
@@ -229,6 +242,8 @@ class AppsScreen(K9sScreen):
     def load(self, force: bool = False) -> None:
         az = self.app.az
         call = self.app.call_from_thread
+        generation = self._generation
+        self._busy_since = time.monotonic()
         call(self.app._pet_react, "working", 60.0)
         call(self._set_status_message, "loading container apps…")
         try:
@@ -262,18 +277,30 @@ class AppsScreen(K9sScreen):
                                 or s["subscriptionId"].lower() in wanted
                                 or s.get("displayName", "").lower() in wanted]
             try:
-                rows = az.graph(self._graph_query, self.sub_ids) if self.sub_ids else []
+                rows, failed = graph_resilient(az, self._graph_query, self.sub_ids) if self.sub_ids else ([], {})
+            except (AuthExpiredError, CliMissingError):
+                raise
             except AzureError as exc:
                 if self._graph_query == APPS_QUERY_BASIC or "429" in str(exc) or "Network" in str(exc):
                     raise
                 # Azure rejected the environment-type join: fall back to the plain list for this session.
                 self._graph_query = APPS_QUERY_BASIC
-                rows = az.graph(self._graph_query, self.sub_ids)
+                rows, failed = graph_resilient(az, self._graph_query, self.sub_ids)
         except Exception as exc:
+            self._busy_since = 0.0
+            if generation != self._generation:
+                return
             call(self.app._pet_react, "error", 5.0)
-            call(self.app.notify, f"Could not list apps: {exc}", severity="error", timeout=15)
-            call(self._set_status_message, f"error: {exc}")
+            if isinstance(exc, (AuthExpiredError, CliMissingError)):
+                call(self.app.report_azure_error, exc)
+                call(self._update_statusbar)   # shows the sign-in banner next to the last known data
+            else:
+                call(self.app.notify, f"Could not list apps: {exc}", severity="error", timeout=15)
+                call(self._set_status_message, f"error: {exc}")
             return
+        if generation != self._generation:
+            return  # the watchdog gave up on this refresh and started a new one
+        call(self._note_failed_subs, failed)
 
         previous = self.by_id
         apps = sorted((AppInfo.from_graph(r) for r in rows), key=lambda a: (a.env, a.name))
@@ -293,7 +320,7 @@ class AppsScreen(K9sScreen):
                 a.checked_at = old.checked_at if old.fingerprint == a.fingerprint else 0.0
         call(self._set_apps, apps)
         call(self.app._pet_react, "success")
-        call(self.fetch_statuses, force)
+        call(self.fetch_statuses, force, generation)
 
     def _set_apps(self, apps: list[AppInfo]) -> None:
         self.all_apps, self.by_id = apps, {a.id: a for a in apps}
@@ -330,7 +357,31 @@ class AppsScreen(K9sScreen):
             self.refresh_chrome()
         self._status_dirty = False
 
+    def _note_failed_subs(self, failed: dict[str, str]) -> None:
+        """Say once which subscriptions could not be listed; the apps of the others are shown anyway."""
+        if failed and set(failed) != set(self.failed_subs):
+            names = ", ".join(self.app.sub_names.get(sub, sub) for sub in failed)
+            reason = next(iter(failed.values()))[:160]
+            self.app.notify(f"Could not list apps in {len(failed)} subscription{'s' if len(failed) != 1 else ''}: "
+                            f"{names}.\nShowing the others. Reason: {reason}", title="Some apps are missing",
+                            severity="warning", timeout=15)
+        self.failed_subs = dict(failed)
+
+    def _restart_stuck_refresh(self) -> None:
+        """Watchdog: Azure has not answered for WATCHDOG_SECONDS. Drop that refresh and start a new one."""
+        self._generation += 1
+        self._busy_since = 0.0
+        self.pending = 0
+        self._updates.clear()
+        for group in ("apps", "status"):
+            self.workers.cancel_group(self, group)
+        self.app.notify(f"Azure did not answer for {self.WATCHDOG_SECONDS // 60} minutes; trying again. "
+                        "The list shows the last known data meanwhile.", severity="warning", timeout=10)
+        self._last_load = time.monotonic()
+        self.load()
+
     def _loaded(self, seconds: float = 0.0) -> None:
+        self._busy_since = 0.0
         self._drain_updates()
         self.pending = 0
         self.last_loaded = datetime.now().strftime("%H:%M:%S")
@@ -648,6 +699,13 @@ class AppsScreen(K9sScreen):
         if throttled and throttled(60):  # only after Azure actually answered 429
             bar.append(f" ⚠ Azure throttled {getattr(az, 'throttled', 0)}× · backing off ",
                        style="bold black on #ffd866")
+            bar.append("  ")
+        if self.app.auth_expired:
+            bar.append(" ⚠ sign-in expired · press L ", style="bold black on #ff6b6b")
+            bar.append("  ")
+        if self.failed_subs:
+            n = len(self.failed_subs)
+            bar.append(f" ⚠ {n} subscription{'s' if n != 1 else ''} failed ", style="bold black on #ffd866")
             bar.append("  ")
         info = []
         if self.pending:

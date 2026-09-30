@@ -1,0 +1,289 @@
+"""`acapilot doctor`: check everything acapilot depends on and say how to fix what is wrong.
+
+Each check returns PASS, WARN, FAIL, INFO or SKIP with a one-line detail and, when something is wrong, the fix.
+Checks run in order and later ones are skipped when an earlier one they need failed (no Azure calls without a
+sign-in). Nothing here changes anything: it only reads.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+from . import __version__, updates
+from . import config as config_mod
+from .crash import crash_dir, redact
+
+PASS, WARN, FAIL, INFO, SKIP = "pass", "warn", "fail", "info", "skip"
+MIN_AZ = (2, 60, 0)
+GRAPH_COUNT = "resources | where type =~ 'microsoft.app/containerapps' | summarize apps = count()"
+
+
+@dataclass
+class Check:
+    name: str
+    status: str
+    detail: str = ""
+    fix: str = ""
+
+
+def _version(text: str) -> tuple[int, ...]:
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def _quiet() -> dict:
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+class Doctor:
+    """Runs the checks. Everything external is injectable, so the checks can be tested without Azure."""
+
+    def __init__(self, cfg: config_mod.Config, config_path: str | None = None, *, which=shutil.which,
+                 run=subprocess.run, make_client: Callable | None = None, env=None, system: str | None = None):
+        self.cfg, self.config_path = cfg, config_path
+        self.which, self.run_process = which, run
+        self.make_client = make_client
+        self.env = os.environ if env is None else env
+        self.system = system or platform.system()
+        self.az_path = ""
+        self.signed_in = False
+        self.client = None
+        self.subscriptions: list[dict] = []
+
+    # ---- helpers
+    def _az(self, *args: str, timeout: int = 60):
+        return self.run_process([self.az_path, *args], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **_quiet())
+
+    def checks(self) -> Iterator[Check]:
+        for name in ("acapilot", "config", "certificates", "az_cli", "sign_in", "azure_access", "container_apps",
+                     "chocolatey", "update_source", "terminal", "crash_logs"):
+            try:
+                result = getattr(self, f"check_{name}")()
+            except Exception as exc:  # a check must never stop the others
+                result = Check(name.replace("_", " "), WARN, f"could not check: {redact(str(exc))[:200]}")
+            if result is None:
+                continue
+            yield from result if isinstance(result, list) else [result]
+
+    # ---- the checks
+    def check_acapilot(self) -> Check:
+        kind = "Windows executable" if getattr(sys, "frozen", False) else f"Python {sys.version.split()[0]}"
+        return Check("acapilot", INFO, f"{__version__} · {kind} · {platform.system()} {platform.release()}")
+
+    def check_config(self) -> Check:
+        path, data, error = config_mod.read_raw(self.config_path)
+        if data is None and not error:
+            return Check("Config file", INFO, f"none at {path}; defaults are used",
+                         "Optional: create one with  acapilot --write-config")
+        if error:
+            return Check("Config file", FAIL, f"{path} cannot be read: {error}",
+                         "Fix the line shown, or rename the file to start again with defaults. On Windows, "
+                         "write paths in single quotes: update_source = 'C:\\packages\\acapilot'")
+        issues = config_mod.check(data)
+        if issues:
+            return Check("Config file", WARN, f"{path}: " + "; ".join(issues),
+                         "acapilot uses the default for these settings until they are fixed.")
+        return Check("Config file", PASS, f"{path} ({len(data)} setting{'s' if len(data) != 1 else ''})")
+
+    def check_certificates(self) -> list[Check]:
+        out = []
+        proxy = self.env.get("HTTPS_PROXY") or self.env.get("https_proxy") or self.env.get("HTTP_PROXY")
+        if proxy:
+            out.append(Check("Proxy", INFO, f"HTTPS proxy {re.sub(r'//[^@/]*@', '//***@', proxy)}"))
+        bundle = self.cfg.ca_bundle or self.env.get("ACAPILOT_CA_BUNDLE") or self.env.get("REQUESTS_CA_BUNDLE")
+        if bundle:
+            if os.path.isfile(bundle):
+                out.append(Check("CA bundle", PASS, bundle))
+            else:
+                out.append(Check("CA bundle", FAIL, f"{bundle} does not exist",
+                                 "Point ca_bundle (or ACAPILOT_CA_BUNDLE) at your company's PEM certificate file."))
+        return out
+
+    def check_az_cli(self) -> list[Check]:
+        self.az_path = self.which("az") or ""
+        if not self.az_path:
+            return [Check("Azure CLI", FAIL, "az was not found on PATH",
+                          "Install it from https://aka.ms/installazurecliwindows, open a new terminal, "
+                          "then run  acapilot --login")]
+        result = self._az("version", "--output", "json", timeout=60)
+        if result.returncode:
+            return [Check("Azure CLI", FAIL, f"az version failed: {(result.stderr or result.stdout).strip()[:200]}",
+                          "Reinstall or repair the Azure CLI.")]
+        data = json.loads(result.stdout or "{}")
+        version = str(data.get("azure-cli", "?"))
+        out = []
+        if _version(version) and _version(version) < MIN_AZ:
+            out.append(Check("Azure CLI", WARN, f"{version} at {self.az_path} is old",
+                             f"Update to {'.'.join(map(str, MIN_AZ))} or newer:  az upgrade"))
+        else:
+            out.append(Check("Azure CLI", PASS, f"{version} at {self.az_path}"))
+        extensions = data.get("extensions") or {}
+        if "containerapp" in extensions:
+            out.append(Check("containerapp extension", PASS, str(extensions["containerapp"])))
+        else:
+            out.append(Check("containerapp extension", INFO, "not installed as an extension",
+                             "Used for the log fallback and shells. If 'az containerapp -h' fails, run  "
+                             "az extension add --name containerapp"))
+        return out
+
+    def check_sign_in(self) -> Check | None:
+        if not self.az_path:
+            return Check("Azure sign-in", SKIP, "needs the Azure CLI")
+        result = self._az("account", "show", "--output", "json", timeout=60)
+        if result.returncode:
+            text = (result.stderr or result.stdout or "").strip()
+            return Check("Azure sign-in", FAIL, redact(text)[:200] or "not signed in", "Run  acapilot --login")
+        data = json.loads(result.stdout or "{}")
+        self.signed_in = True
+        user = (data.get("user") or {}).get("name", "?")
+        return Check("Azure sign-in", PASS, f"{user} · default subscription {data.get('name', '?')}")
+
+    def check_azure_access(self) -> list[Check]:
+        if not self.signed_in or not self.make_client:
+            return [Check("Azure access", SKIP, "needs a sign-in")] if self.az_path else []
+        try:
+            self.client = self.make_client()
+            self.subscriptions = self.client.subscriptions()
+        except Exception as exc:
+            text = redact(str(exc))
+            if "certificate" in text.lower() or "ssl" in text.lower():
+                fix = ("Your network inspects HTTPS. Ask IT for the company CA certificate (PEM) and set "
+                       "ca_bundle in the config file.")
+            elif "sign-in" in text.lower() or "az login" in text.lower():
+                fix = "Run  acapilot --login"
+            else:
+                fix = "Check the VPN or proxy, then run acapilot doctor again."
+            return [Check("Azure access", FAIL, text[:240], fix)]
+        out = [Check("Azure access", PASS, f"{len(self.subscriptions)} enabled subscription"
+                     f"{'s' if len(self.subscriptions) != 1 else ''} visible")]
+        known = {s.get("subscriptionId", "").lower() for s in self.subscriptions} | \
+                {s.get("displayName", "").lower() for s in self.subscriptions}
+        missing = [x for x in self.cfg.subscriptions if x.lower() not in known]
+        if missing:
+            out.append(Check("Subscription filter", WARN, f"not found or not accessible: {', '.join(missing)}",
+                             "Fix 'subscriptions' in the config file, or ask for Reader access."))
+        return out
+
+    def check_container_apps(self) -> Check | None:
+        if not self.client or not self.subscriptions:
+            return None
+        ids = [s["subscriptionId"] for s in self.subscriptions if s.get("subscriptionId")]
+        try:
+            rows = self.client.graph(GRAPH_COUNT, ids)
+        except Exception as exc:
+            return Check("Container apps", FAIL, f"Resource Graph query failed: {redact(str(exc))[:200]}",
+                         "You need the Reader role on the subscriptions or resource groups.")
+        count = int((rows[0] if rows else {}).get("apps", 0) or 0)
+        if not count:
+            return Check("Container apps", WARN, "no container apps visible",
+                         "Check you have Reader on the resource groups that hold the apps.")
+        return Check("Container apps", PASS, f"{count} container app{'s' if count != 1 else ''} visible")
+
+    def check_chocolatey(self) -> Check | None:
+        if self.system != "Windows":
+            return Check("Chocolatey", SKIP, "Windows only (upgrades with U)")
+        choco = self.which("choco")
+        if not choco:
+            return Check("Chocolatey", WARN, "choco not found; U cannot upgrade acapilot",
+                         "Install Chocolatey (https://chocolatey.org/install) and run install.ps1 again, "
+                         "or upgrade a portable copy with install.ps1 from each new release zip.")
+        how = "this copy was installed by Chocolatey" if updates.installed_via_choco() else \
+            "this copy is not the Chocolatey-installed one (U copies the command instead)"
+        return Check("Chocolatey", PASS, f"{choco} · {how}")
+
+    def check_update_source(self) -> Check | None:
+        if self.system != "Windows" or not self.which("choco"):
+            return None
+        source = self.cfg.update_source
+        if source and re.match(r"^([a-zA-Z]:\\|\\\\)", source) and not os.path.isdir(source):
+            return Check("Update source", FAIL, f"folder {source} does not exist or is not reachable",
+                         "Check the path (and VPN for a network share), or run install.ps1 again.")
+        result = updates.lookup(source, which=self.which, run=self.run_process)
+        where = updates.describe_source(source)
+        if result.error:
+            return Check("Update source", WARN, f"{where}: {result.error}", "Run install.ps1 to set it up again.")
+        if not result.latest:
+            return Check("Update source", WARN, f"no acapilot package in {where}",
+                         "Put the acapilot .nupkg from the release zip there, or run install.ps1.")
+        if updates.should_offer(result.latest, __version__):
+            return Check("Update source", INFO, f"{where} has {result.latest} (you have {__version__})",
+                         "Press U in acapilot to upgrade.")
+        return Check("Update source", PASS, f"{where} · newest {result.latest}, you are up to date")
+
+    def check_terminal(self) -> Check | None:
+        if self.system != "Windows":
+            return None
+        if self.env.get("WT_SESSION"):
+            return Check("Terminal", PASS, "Windows Terminal")
+        return Check("Terminal", INFO, "not Windows Terminal",
+                     "Windows Terminal shows colours, symbols and new-tab shells best.")
+
+    def check_crash_logs(self) -> Check | None:
+        folder = crash_dir()
+        logs = sorted(folder.glob("crash-*.log")) if folder.is_dir() else []
+        if not logs:
+            return None
+        return Check("Crash logs", INFO, f"{len(logs)} in {folder}, newest {logs[-1].name}",
+                     "Attach the newest one to an issue if the problem is still there.")
+
+
+# ---- output ------------------------------------------------------------------------------------------------
+MARK = {PASS: ("✔", "PASS", "bold green"), WARN: ("▲", "WARN", "bold yellow"), FAIL: ("✖", "FAIL", "bold red"),
+        INFO: ("•", "INFO", "cyan"), SKIP: ("-", "SKIP", "dim")}
+
+
+def summary(results: list[Check]) -> str:
+    count = {k: sum(1 for c in results if c.status == k) for k in (PASS, WARN, FAIL)}
+    if count[FAIL]:
+        head = f"{count[FAIL]} problem{'s' if count[FAIL] != 1 else ''} to fix"
+    elif count[WARN]:
+        head = "acapilot will work, with warnings"
+    else:
+        head = "Everything acapilot needs is in place"
+    return f"{head}  ({count[PASS]} passed, {count[WARN]} warning{'s' if count[WARN] != 1 else ''}, " \
+           f"{count[FAIL]} failed)"
+
+
+def report_text(results: list[Check]) -> str:
+    lines = [f"acapilot doctor ({__version__})"]
+    for c in results:
+        lines.append(f"[{MARK[c.status][1]}] {c.name}: {c.detail}")
+        if c.fix and c.status in (WARN, FAIL, INFO):
+            lines.append(f"       fix: {c.fix}")
+    lines.append(summary(results))
+    return "\n".join(lines) + "\n"
+
+
+def run(cfg: config_mod.Config, config_path: str | None = None, make_client: Callable | None = None,
+        console=None) -> int:
+    """Print each check as it finishes; exit code 1 when something failed."""
+    from rich.console import Console
+    from rich.text import Text
+    console = console or Console(highlight=False)
+    console.print(Text(f"acapilot doctor · {__version__}", style="bold"))
+    results = []
+    from rich.table import Table
+    for check in Doctor(cfg, config_path, make_client=make_client).checks():
+        results.append(check)
+        mark, label, style = MARK[check.status]
+        row = Table.grid(padding=(0, 1))
+        row.add_column(width=7, no_wrap=True)
+        row.add_column(width=24, no_wrap=True)
+        row.add_column(ratio=1)
+        body = Text(check.detail)
+        if check.fix and check.status in (WARN, FAIL, INFO):
+            body.append(f"\n→ {check.fix}", style="yellow" if check.status != INFO else "dim")
+        row.add_row(Text(f"{mark} {label}", style=style), Text(check.name, style="bold"), body)
+        console.print(row)
+    failed = any(c.status == FAIL for c in results)
+    console.print()
+    console.print(Text(summary(results), style="bold red" if failed else "bold green"))
+    return 1 if failed else 0

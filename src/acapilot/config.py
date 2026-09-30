@@ -61,6 +61,62 @@ class Config:
         return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in self.read_only)
 
 
+KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
+              "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
+              "status_refresh": int, "update_source": str, "theme": dict}
+CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "az")}
+
+
+def _as_list(value) -> list:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    raise TypeError("not a list")
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise TypeError("not true/false")
+
+
+def check(data: dict) -> list[str]:
+    """Problems in a parsed config file, in plain words: unknown keys, wrong types, unknown choices."""
+    issues = []
+    for key, value in data.items():
+        kind = KNOWN_KEYS.get(key)
+        if kind is None:
+            issues.append(f"unknown setting '{key}'")
+        elif kind is int and (isinstance(value, bool) or not isinstance(value, int)):
+            issues.append(f"'{key}' should be a whole number, not {value!r}")
+        elif kind is bool and not isinstance(value, bool):
+            issues.append(f"'{key}' should be true or false, not {value!r}")
+        elif kind is list and not isinstance(value, (list, str)):
+            issues.append(f"'{key}' should be a list, for example [\"a\", \"b\"]")
+        elif kind is str and not isinstance(value, str):
+            issues.append(f"'{key}' should be text in quotes, not {value!r}")
+        elif kind is dict and not isinstance(value, dict):
+            issues.append(f"'{key}' should be a [{key}] table")
+        elif key in CHOICES and value not in CHOICES[key]:
+            issues.append(f"'{key}' should be one of {', '.join(CHOICES[key])}, not {value!r}")
+    return issues
+
+
+def read_raw(path: str | None = None) -> tuple[str, dict | None, str]:
+    """(path, parsed data or None, error) without applying anything: used by acapilot doctor."""
+    path = path or default_path()
+    if not os.path.exists(path):
+        return path, None, ""
+    if tomllib is None:
+        return path, None, "install tomli to read TOML on Python 3.10"
+    try:
+        with open(path, "rb") as fh:
+            return path, tomllib.loads(fh.read().decode("utf-8-sig")), ""
+    except Exception as exc:
+        return path, None, str(exc)
+
+
 def default_path() -> str:
     return os.environ.get("ACAPILOT_CONFIG") or os.path.join(
         os.path.expanduser("~"), ".acapilot", "config.toml")
@@ -83,20 +139,33 @@ def load(path: str | None = None) -> Config:
     except Exception as exc:
         cfg.note = f"config file could not be read ({exc})"
         return cfg
-    cfg.env = str(data.get("env", cfg.env))
-    cfg.subscriptions = [str(x) for x in data.get("subscriptions", cfg.subscriptions)]
-    cfg.refresh = int(data.get("refresh", cfg.refresh))
-    cfg.parallel = int(data.get("parallel", cfg.parallel))
-    cfg.shell = str(data.get("shell", cfg.shell))
-    cfg.exec_mode = str(data.get("exec", cfg.exec_mode))
-    cfg.logs = str(data.get("logs", cfg.logs))
-    cfg.ca_bundle = str(data.get("ca_bundle", cfg.ca_bundle))
-    if "read_only" in data:
-        cfg.read_only = [str(x) for x in data["read_only"]]
-    cfg.show_secrets = bool(data.get("show_secrets", cfg.show_secrets))
-    cfg.check_updates = bool(data.get("check_updates", cfg.check_updates))
-    cfg.status_refresh = max(60, int(data.get("status_refresh", cfg.status_refresh)))
-    cfg.update_source = str(data.get("update_source", cfg.update_source))
+    issues = check(data)
+    if issues:
+        cfg.note = "config file: " + "; ".join(issues) + " (defaults used for these)"
+
+    def get(key, convert, default):
+        try:
+            return convert(data[key]) if key in data else default
+        except (TypeError, ValueError):
+            return default
+
+    cfg.env = get("env", str, cfg.env)
+    cfg.subscriptions = get("subscriptions", lambda v: [str(x) for x in _as_list(v)], cfg.subscriptions)
+    cfg.refresh = get("refresh", int, cfg.refresh)
+    cfg.parallel = get("parallel", int, cfg.parallel)
+    cfg.shell = get("shell", str, cfg.shell)
+    cfg.exec_mode = get("exec", str, cfg.exec_mode)
+    cfg.exec_mode = cfg.exec_mode if cfg.exec_mode in CHOICES["exec"] else "auto"
+    cfg.logs = get("logs", str, cfg.logs)
+    cfg.logs = cfg.logs if cfg.logs in CHOICES["logs"] else "auto"
+    cfg.ca_bundle = get("ca_bundle", str, cfg.ca_bundle)
+    cfg.read_only = get("read_only", lambda v: [str(x) for x in _as_list(v)], cfg.read_only)
+    cfg.show_secrets = get("show_secrets", _as_bool, cfg.show_secrets)
+    cfg.check_updates = get("check_updates", _as_bool, cfg.check_updates)
+    cfg.status_refresh = max(60, get("status_refresh", int, cfg.status_refresh))
+    cfg.update_source = get("update_source", str, cfg.update_source)
+    if not isinstance(data.get("theme", {}), dict):
+        data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
     return cfg
 

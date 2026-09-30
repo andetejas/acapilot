@@ -33,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--debug", nargs="?", const="", metavar="PATH",
                    help=f"write a debug log (default {debug.default_path()})")
     p.add_argument("--mock", action="store_true", help="use fake data, no Azure needed")
+    p.add_argument("--doctor", action="store_true",
+                   help="check Azure CLI, sign-in, network, config and updates, then exit (same as: acapilot doctor)")
     auth = p.add_mutually_exclusive_group()
     auth.add_argument("--login", action="store_true", help="run 'az login' and exit")
     auth.add_argument("--logout", action="store_true", help="run 'az logout' and exit")
@@ -72,6 +74,11 @@ def resolve(args) -> config_mod.Config:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from . import crash
+    crash.install_excepthook()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["doctor"]:  # `acapilot doctor` reads better than a flag
+        argv = ["--doctor", *argv[1:]]
     args = build_parser().parse_args(argv)
     if args.login or args.logout:
         _run_auth_command("login" if args.login else "logout")
@@ -82,6 +89,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.debug is not None:
         print(f"Debug log: {debug.enable(args.debug or None)}")
     cfg = resolve(args)
+    if args.doctor:
+        sys.exit(_doctor(args, cfg))
     branding.apply_theme(cfg.theme)
 
     if args.mock:
@@ -101,6 +110,20 @@ def main(argv: list[str] | None = None) -> None:
     app.run()
     if cfg.note:
         print(cfg.note)
+    if app.return_code:
+        sys.exit(app.return_code)
+
+
+def _doctor(args, cfg) -> int:
+    from . import doctor
+
+    def make_client():
+        if args.mock:
+            from .mock import MockAzure
+            return MockAzure()
+        from .azure import AzureClient
+        return AzureClient(cfg.ca_bundle or None, 2)
+    return doctor.run(cfg, args.config, make_client)
 
 def _run_auth_command(action: str) -> None:
     az = shutil.which("az")

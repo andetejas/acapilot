@@ -6,6 +6,20 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **`acapilot doctor`** checks the setup in one go and says how to fix each problem: config file, proxy and CA
+  certificate, Azure CLI version and containerapp extension, sign-in, Azure access and the subscription filter,
+  visible container apps, Chocolatey and the update folder, the terminal, and crash logs. Read-only; exit code 1
+  when something must be fixed.
+- **Crash safety net:** an unexpected error saves a crash log (`~/.acapilot/crash/`, last 10 kept) and shows a
+  short message with its path instead of a Python traceback. The log has no local variables and masks anything
+  that looks like a token, key or password.
+- **Expired sign-in** is recognised (Azure CLI and ARM messages): one clear notice and a red status-bar badge,
+  the last known data stays on screen, and the Azure CLI is not started again for every call until you press L.
+- **One failing subscription no longer hides the others:** when Resource Graph refuses the whole list because of
+  one subscription, acapilot asks each subscription separately and names the one that failed.
+- **Watchdog:** a refresh that hangs for 3 minutes is abandoned and started again.
+- **Config typos never stop acapilot:** a wrong value falls back to its default and a notice names it.
+
 ## 0.1.2
 
 - **Compare environments (`c`).** Select an app and press `c` to see it next to the same app in another

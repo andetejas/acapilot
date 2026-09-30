@@ -6,6 +6,7 @@ import subprocess
 import time
 import webbrowser
 
+from rich.text import Text
 from textual import work
 from textual.app import App, SystemCommand
 from textual.theme import Theme
@@ -86,6 +87,9 @@ class Acapilot(App):
         self._auth_notice_shown = False
         self.update_info: updates.UpdateInfo | None = None
         self.log_buffers: dict = {}  # app id -> evidence.SessionBuffer; log history for this session, memory only
+        self.auth_expired = False    # set when Azure says the sign-in expired; shown in the status bar until L
+        self._auth_banner_at = 0.0
+        self.crash_log = None
 
     def on_mount(self) -> None:
         self.register_theme(Theme(
@@ -100,9 +104,54 @@ class Acapilot(App):
             }))
         self.theme = "k9s"
         self.push_screen(AppsScreen(self.initial_env))
+        if self.config.note:
+            self.notify(f"{self.config.note}\nRun 'acapilot doctor' for details.", title="Settings",
+                        severity="warning", timeout=15)
         self.load_context()
         if self.config.check_updates and not self.mock:
             self.check_for_updates()
+
+    # ---- reliability
+    def _handle_exception(self, error: Exception) -> None:
+        """Crash safety net: save a crash log (no local variables, secrets masked) and exit with a short message
+        instead of Textual's full traceback, which shows local variables that can hold access tokens."""
+        from .. import crash
+        try:
+            context = {"screen": type(self.screen).__name__}
+        except Exception:
+            context = {}
+        self.crash_log = crash.write_crash_log(error, context)
+        try:
+            self._return_code = 1
+            if self._exception is None:  # keep Textual's test harness behaviour: it re-raises the first error
+                self._exception = error
+                self._exception_event.set()
+            self.bell()
+            self._exit_renderables.append(Text(crash.friendly_message(error, self.crash_log)))
+            self._close_messages_no_wait()
+        except AttributeError:  # a Textual version without these internals: fall back to its own handling
+            super()._handle_exception(error)
+
+    def report_azure_error(self, exc: BaseException) -> bool:
+        """Turn sign-in problems into one clear banner. True when handled (callers skip their own message)."""
+        from ..azure import AuthExpiredError, CliMissingError
+        if isinstance(exc, CliMissingError):
+            if time.monotonic() - self._auth_banner_at > 300:
+                self._auth_banner_at = time.monotonic()
+                self.notify(str(exc), title="Azure CLI missing", severity="error", timeout=30)
+            return True
+        if isinstance(exc, AuthExpiredError):
+            first = not self.auth_expired
+            self.auth_expired = True
+            if first or time.monotonic() - self._auth_banner_at > 300:
+                self._auth_banner_at = time.monotonic()
+                self.notify("Your Azure sign-in has expired or is missing.\nPress L to sign in again; acapilot "
+                            "keeps showing the last known data until then.", title="Sign in again",
+                            severity="error", timeout=30)
+            if isinstance(self.screen, K9sScreen):
+                self.screen.refresh_chrome()
+            return True
+        return False
 
     def get_system_commands(self, screen):
         yield from super().get_system_commands(screen)
@@ -152,6 +201,7 @@ class Acapilot(App):
         except Exception as exc:
             context, user, by_id = f"error: {exc}"[:40], "-", {}
             self.call_from_thread(self._pet_react, "error", 5.0)
+            self.call_from_thread(self.report_azure_error, exc)
 
         def apply() -> None:
             self.context_name, self.user_name, self.sub_names = context, user, by_id
@@ -288,6 +338,8 @@ class Acapilot(App):
             self.notify(f"az {action} failed with exit code {result.returncode}.",
                         severity="error", timeout=10)
             return False
+        self.auth_expired = False
+        getattr(self.az, "reset_auth", lambda: None)()
         self.notify(f"Azure CLI {action} completed. Refreshing the current context.", timeout=5)
         self.load_context()
         if isinstance(self.screen, AppsScreen):

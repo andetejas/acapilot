@@ -113,13 +113,44 @@ first.
 
 ```powershell
 az --version          # check the Azure CLI is installed
+acapilot doctor       # check that everything acapilot needs is in place
 acapilot --login      # sign in (runs az login), then exit
 acapilot              # start
 acapilot --mock       # try it with offline sample data, no Azure needed
 ```
 
 Inside the app, `L` signs in again and `K` signs out. Sign-out is never automatic, because the Azure CLI session is
-shared with your other tools.
+shared with your other tools. When the sign-in expires while acapilot is open, a red **sign-in expired · press L**
+badge appears in the status bar and the list keeps its last known data until you sign in again.
+
+### acapilot doctor
+
+`acapilot doctor` checks everything acapilot depends on, one line each, and says how to fix what is wrong:
+the config file (unknown settings, wrong types), proxy and company CA certificate, Azure CLI version and the
+`containerapp` extension, sign-in, access to Azure and the subscription filter, how many container apps you can
+see, Chocolatey and the update folder (and whether a newer version is waiting there), the terminal, and any
+crash logs. It only reads, never changes anything, and exits with code 1 when something must be fixed. It is the
+first thing to run when acapilot does not work for a teammate.
+
+```text
+✔ PASS  Azure CLI                2.64.0 at C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd
+✔ PASS  Azure sign-in            you@company.com · default subscription RFC-COMMON-NPRD-02
+✖ FAIL  Azure access             Network error: SSLError certificate verify failed
+                                 → Your network inspects HTTPS. Ask IT for the company CA certificate (PEM) and
+                                   set ca_bundle in the config file.
+```
+
+### When something goes wrong
+
+- **Unexpected error:** acapilot saves a crash log in `~\.acapilot\crash\` (the last 10 are kept) and shows a
+  short message with its path instead of a Python traceback. The log has no local variables, and anything that
+  looks like a token, key or password is masked. Attach it to an issue.
+- **One subscription fails** (no access, disabled): the apps of the other subscriptions are still listed, with a
+  **1 subscription failed** badge and a notice that names it.
+- **Azure stops answering:** a refresh that takes more than 3 minutes is abandoned and started again; the list
+  keeps its last known data meanwhile.
+- **A typo in the config file** never stops acapilot: the setting falls back to its default and a notice says
+  which one (details with `acapilot doctor`).
 
 ## How to use it
 
@@ -314,6 +345,7 @@ acapilot [options]
       --write-config          Create a starter config file
       --debug [PATH]          Write Azure call diagnostics
       --mock                  Offline sample data
+      --doctor                Check the setup and exit (same as: acapilot doctor)
       --login / --logout      Manage the Azure CLI session and exit
       --version               Print the version
 ```
@@ -410,7 +442,9 @@ credentials ever go into the repository — use GitHub secrets.
 
 | Symptom | What to do |
 |---|---|
-| "Not signed in" or empty list | `acapilot --login`, then check `az account list` shows the subscription |
+| Anything not working | Run `acapilot doctor` first: it checks the whole setup and says what to fix |
+| "Not signed in", "sign-in expired" or empty list | Press `L` or run `acapilot --login`, then check `az account list` shows the subscription |
+| acapilot closed with "unexpected error" | Attach the crash log it names (in `~\.acapilot\crash\`) to an issue |
 | "Azure is throttling requests" | Real HTTP 429 from Azure. acapilot slows down on its own; raise `status_refresh` or lower `parallel` if it persists |
 | Logs fail with a certificate error | Set `ca_bundle` to your company CA file; acapilot also falls back to `az containerapp logs show` |
 | `U` says no package was found | Check `update_source` points at the folder with the new `.nupkg`; `U` tells you which source it checked |
