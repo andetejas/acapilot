@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.2
+
 - **Compare environments (`c`).** Select an app and press `c` to see it next to the same app in another
   environment (DEV ↔ UAT): image, revisions and traffic, CPU and memory, scaling rules, environment variables,
   Key Vault references, probes, ingress and identity. Values that differ only by the environment name are marked
@@ -183,6 +185,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
