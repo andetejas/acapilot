@@ -93,6 +93,31 @@ python3 -m pip install "git+https://github.com/andetejas/acapilot.git"
 acapilot
 ```
 
+### No administrator rights (Azure Virtual Desktop, locked-down laptops)
+
+acapilot runs fine for your user alone; nothing needs admin rights:
+
+1. **Azure CLI without admin:** download the ZIP package from <https://aka.ms/installazurecliwindowszipx64>,
+   extract it (for example to `%LOCALAPPDATA%\Programs\azure-cli`) and add its `bin` folder to your *user*
+   PATH: Start → "Edit environment variables **for your account**" → Path → New. Open a new terminal and check
+   `az --version`.
+2. **acapilot for your user:** in the extracted release zip run
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Portable
+   ```
+
+   It copies `acapilot.exe` to `%LOCALAPPDATA%\Programs\acapilot` and adds that folder to your user PATH.
+   Without `-Portable`, a non-admin run now offers this option instead of failing at the UAC prompt.
+3. Open a new terminal and run `acapilot doctor`, then `acapilot --login` and `acapilot`.
+
+If scripts are blocked by policy, do it by hand: rename `acapilot.X.Y.Z.nupkg` to `.zip`, extract it, copy
+`tools\acapilot.exe` to `%LOCALAPPDATA%\Programs\acapilot` and add that folder to your user PATH.
+If Windows refuses to start the exe ("blocked by your administrator"), AppLocker or Defender Application Control
+blocks programs in your profile; ask IT to allow it, or run acapilot from Python (`python -m acapilot`) where
+Python is permitted. Per-user copies upgrade by running `install.ps1 -Portable` from the next zip; `U` shows
+the download link.
+
 ### Setting it up for a team of 10-20
 
 A simple, reliable setup that needs no package server:

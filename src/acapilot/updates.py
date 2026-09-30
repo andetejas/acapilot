@@ -155,12 +155,35 @@ def choco_available() -> bool:
     return shutil.which("choco") is not None
 
 
+RELEASES_URL = "https://github.com/andetejas/acapilot/releases/latest"
+
+
+def installed_portable(executable: str | None = None) -> bool:
+    """True for the per-user copy install.ps1 -Portable puts in %LOCALAPPDATA%\\Programs\\acapilot (no admin)."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return False
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    return _inside(executable or sys.executable, os.path.join(local, "Programs", INSTALL_DIR_NAME))
+
+
+PORTABLE_UPGRADE = ("This is a per-user copy (installed without admin rights). To upgrade, download the new "
+                    f"acapilot-X.Y.Z-windows.zip from {RELEASES_URL}, extract it and run:\n"
+                    "  powershell -ExecutionPolicy Bypass -File .\\install.ps1 -Portable")
+
+
 def installed_via_choco(executable: str | None = None) -> bool:
     """True for the Chocolatey-installed exe (%ProgramData%\\acapilot\\acapilot.exe), not a dev checkout."""
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return False
-    exe = os.path.normcase(os.path.abspath(executable or sys.executable))
-    root = os.path.normcase(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), INSTALL_DIR_NAME))
+    root = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), INSTALL_DIR_NAME)
+    return _inside(executable or sys.executable, root)
+
+
+def _inside(path: str, folder: str) -> bool:
+    """True when path is inside folder. Both sides are made absolute and normalised the same way first:
+    on Windows abspath adds the drive letter, so comparing only one absolute side never matches."""
+    exe = os.path.normcase(os.path.abspath(path))
+    root = os.path.normcase(os.path.abspath(folder)).rstrip("\\/")
     return exe.startswith(root + os.sep)
 
 

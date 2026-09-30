@@ -237,3 +237,18 @@ def test_withdrawn_1_0_0_is_never_offered_and_its_installs_move_back():
     assert not updates.should_offer("0.1.0", "0.1.1")    # never an ordinary downgrade
     assert updates.upgrade_command("", "0.1.1", allow_downgrade=True) == \
         "choco upgrade acapilot -y --version 0.1.1 --allow-downgrade"
+
+
+def test_per_user_copies_are_recognised_and_told_how_to_upgrade(monkeypatch, tmp_path):
+    import os
+    monkeypatch.setattr(updates.os, "name", "nt")
+    monkeypatch.setattr(updates.sys, "frozen", True, raising=False)
+    local = tmp_path / "AppData" / "Local"            # a real absolute path, on Windows and Linux alike
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    assert updates.installed_portable(str(local / "Programs" / "acapilot" / "acapilot.exe"))
+    # forward slashes or a trailing separator in LOCALAPPDATA must not matter
+    monkeypatch.setenv("LOCALAPPDATA", str(local).replace(os.sep, "/") + "/")
+    assert updates.installed_portable(os.path.join(str(local), "Programs", "acapilot", "acapilot.exe"))
+    assert not updates.installed_portable(str(tmp_path / "other" / "acapilot.exe"))
+    assert not updates.installed_portable(str(local / "Programs" / "acapilot-old" / "acapilot.exe"))
+    assert "install.ps1 -Portable" in updates.PORTABLE_UPGRADE and updates.RELEASES_URL in updates.PORTABLE_UPGRADE

@@ -281,6 +281,11 @@ class Acapilot(App):
             self.notify("Mock mode: would check the internal feed and run choco upgrade.", timeout=5)
             return
         info = self.update_info
+        if updates.installed_portable() and not updates.choco_available():
+            self.copy_to_clipboard(updates.RELEASES_URL)
+            self.notify(updates.PORTABLE_UPGRADE + "\nThe download link is copied to the clipboard.",
+                        title="Upgrade", timeout=20)
+            return
         if info is None:
             self.check_for_updates(manual=True)
             return

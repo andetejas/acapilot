@@ -11,12 +11,16 @@
       5. writes update_source to ~\.acapilot\config.toml so acapilot's U key checks the same folder.
     Next time, run the script from the new release zip, or drop the new .nupkg into the folder and press U.
 
-    Without Chocolatey it offers a portable install into %LOCALAPPDATA%\Programs\acapilot instead.
+    Without Chocolatey, or without administrator rights (for example on Azure Virtual Desktop), it offers a
+    portable install for the current user only into %LOCALAPPDATA%\Programs\acapilot: no admin needed, the folder
+    is added to the user PATH. Portable copies are upgraded by running install.ps1 -Portable from the next zip.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\install.ps1
 .EXAMPLE
     .\install.ps1 -PackageDir \\fileserver\tools\acapilot -Yes
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\install.ps1 -Portable    # this user only, no admin rights
 #>
 [CmdletBinding()]
 param(
@@ -122,7 +126,8 @@ function Install-Portable($package) {
     }
     Write-Host ''
     Write-Host "acapilot $($package.Version) installed (portable)." -ForegroundColor Green
-    Write-Host 'Portable copies do not upgrade themselves: run install.ps1 from the next release zip to upgrade.'
+    Write-Host 'Portable copies do not upgrade themselves: run install.ps1 -Portable from the next release zip.'
+    Write-Host "Open a new terminal, then run:  acapilot doctor"
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -141,6 +146,15 @@ if ($Portable -or -not $choco) {
 }
 
 if (-not (Test-Admin)) {
+    # Without admin rights (common on Azure Virtual Desktop and locked-down laptops) the UAC prompt below would
+    # fail, so offer the per-user install first.
+    Write-Host 'You are not running as administrator. acapilot can be installed for your user only, without admin'
+    Write-Host 'rights (upgrade later by running install.ps1 -Portable from the new zip).'
+    $answer = if ($Yes) { 'p' } else { Read-Host 'Install for [P]this user only, or [A]sk for administrator rights (Chocolatey)? [P/a]' }
+    if ($answer -notmatch '^(a|admin)$') {
+        Install-Portable $package
+        exit 0
+    }
     # Chocolatey installs into ProgramData and edits the machine PATH, which needs an elevated window.
     Write-Step 'Administrator rights are needed; opening an elevated window (UAC prompt)...'
     $folder = Read-PackageDir

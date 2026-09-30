@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **No admin rights needed** (Azure Virtual Desktop, locked-down laptops): `install.ps1` run without admin rights
+  now offers a per-user install (`%LOCALAPPDATA%\Programs\acapilot`, user PATH) instead of failing at the UAC
+  prompt, and `U` in a per-user copy shows how to upgrade with the download link. The README explains the
+  no-admin Azure CLI ZIP package.
+
 ## 0.1.3
 
 - **`acapilot doctor`** checks the setup in one go and says how to fix each problem: config file, proxy and CA
