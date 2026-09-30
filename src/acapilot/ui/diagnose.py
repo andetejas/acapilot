@@ -10,9 +10,10 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Static
 
+from .. import evidence as ev
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
 from ..constants import STYLE
-from ..diagnose import CRITICAL, INFO, OK, WARNING, Finding, analyze, report_text
+from ..diagnose import CRITICAL, HIGH, INFO, LOW, OK, WARNING, Finding, analyze, report_text
 from ..logs import LogStyler
 from ..models import AppInfo
 from ..util import _p
@@ -33,9 +34,39 @@ def error_lines(raw_lines: list[str], limit: int = 8) -> list[str]:
     return kept[-limit:]
 
 
-def collect(az, app: AppInfo) -> dict:
+MAX_LOG_REPLICAS = 6   # containers read per investigation; the most suspicious first
+POLL_SECONDS = 45      # while the screen is open, read the log tails again and merge them into the session buffer
+
+
+def log_targets(replicas: dict[str, list], limit: int = MAX_LOG_REPLICAS) -> list[tuple[str, str, str, str]]:
+    """(revision, replica, container, logStreamEndpoint) to read, restarted and not-ready containers first."""
+    found = [(int(c.get("restartCount") or 0), c.get("ready") is not False, rev, rep.get("name", ""),
+              c.get("name", ""), c.get("logStreamEndpoint") or "")
+             for rev, reps in replicas.items() for rep in reps or [] for c in _p(rep, "containers") or []]
+    found.sort(key=lambda x: (-x[0], x[1]))
+    return [(rev, rep, cname, endpoint) for _, _, rev, rep, cname, endpoint in found[:limit]]
+
+
+def read_logs(az, app: AppInfo, targets: list, buffer: ev.SessionBuffer) -> tuple[ev.Window, list, list[str]]:
+    """Read the tails of all targets in parallel, merge them into the session buffer (memory only) and group the
+    errors. Returns (window, error groups, problems)."""
+    problems: list[str] = []
+    if targets:
+        tails, errors = az.log_tails(app, targets)
+        for (_rev, rep, cname), lines in tails.items():
+            buffer.add(f"{rep}/{cname}" if cname else rep, lines)
+        if errors and len(errors) == len(targets):
+            problems.append("container output: " + next(iter(errors.values())))
+        buffer.rounds += 1
+    lines = buffer.lines()
+    window = ev.window_of(lines, buffer.since if buffer.rounds > 1 else None)
+    return window, ev.group_errors(lines, window), problems
+
+
+def collect(az, app: AppInfo, buffer: ev.SessionBuffer | None = None) -> dict:
     """Everything analyze() needs. Each part is optional: a failure is recorded, never raised."""
     errors: list[str] = []
+    buffer = buffer if buffer is not None else ev.SessionBuffer()
     try:
         app_json = az.app(app.id)
     except Exception as exc:
@@ -71,21 +102,18 @@ def collect(az, app: AppInfo) -> dict:
         replicas = dict(pool.map(replicas_for, wanted))
         system_lines = events_job.result()
 
-    # Container output from the most suspicious container: restarted or not ready first.
-    candidates = [(int(c.get("restartCount") or 0), c.get("ready") is not False, rev, rep["name"], c.get("name"))
-                  for rev, reps in replicas.items() for rep in reps for c in _p(rep, "containers") or []]
-    console: list[str] = []
-    target = None
-    if candidates:
-        candidates.sort(key=lambda x: (-x[0], x[1]))
-        _, _, rev, rep, cname = candidates[0]
-        target = (rev, rep, cname)
-        try:
-            console = error_lines(az.recent_logs(app, "console", rev, rep, cname, tail=150))
-        except Exception as exc:
-            errors.append(f"container output: {exc}")
+    # Container output from all replicas (up to MAX_LOG_REPLICAS), read in parallel.
+    targets = log_targets(replicas)
+    try:
+        window, groups, problems = read_logs(az, app, targets, buffer)
+        errors.extend(problems)
+    except Exception as exc:
+        window, groups = ev.window_of([]), []
+        errors.append(f"container output: {exc}")
+    target = targets[0][:3] if targets else None
     return {"app_json": app_json, "revisions": revisions, "replicas": replicas, "system_lines": system_lines,
-            "console_lines": console, "errors": errors, "console_target": target}
+            "errors": errors, "log_window": window, "error_groups": groups, "console_target": target,
+            "log_targets": targets}
 
 
 class DiagnoseScreen(K9sScreen):
@@ -103,6 +131,8 @@ class DiagnoseScreen(K9sScreen):
         self.target = target
         self.findings: list[Finding] = []
         self.checked = ""
+        self._base: dict | None = None      # Azure state from the last full check, reused by log polls
+        self._targets: list = []
 
     @property
     def CRUMBS(self):
@@ -119,8 +149,16 @@ class DiagnoseScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
         self.set_frame("why", self.target.name)
-        self._message("checking revisions, replicas, system events and container output…")
+        self._message("checking revisions, replicas, system events and container output of all replicas…")
         self.load()
+        self.set_interval(POLL_SECONDS, self._poll)
+
+    @property
+    def buffer(self) -> ev.SessionBuffer:
+        store = getattr(self.app, "log_buffers", None)
+        if store is None:
+            store = self.app.log_buffers = {}
+        return ev.buffer_for(store, self.target.id)
 
     def info_rows(self):
         a = self.target
@@ -141,31 +179,62 @@ class DiagnoseScreen(K9sScreen):
         call = self.app.call_from_thread
         call(self.app._pet_react, "working", 30.0)
         try:
-            data = collect(self.app.az, self.target)
+            data = collect(self.app.az, self.target, self.buffer)
             target = data.pop("console_target")
+            self._targets = data.pop("log_targets")
+            self._base = {k: data[k] for k in ("app_json", "revisions", "replicas", "system_lines", "errors")}
             findings = analyze(self.target, **data)
-            if target:
-                for f in findings:
-                    if f.category == "console" and not f.target:
-                        f.target = target
+            self._point_logs(findings, target)
         except Exception as exc:  # the screen must never be blank
             call(self._message, f"Diagnosis failed: {exc}", C_ALERT)
             call(self.app._pet_react, "error", 5.0)
             return
+        call(self._show, findings, self._checked_text(data))
+
+    def _poll(self) -> None:
+        if self._base is not None and self._targets and self.app.screen is self:
+            self.poll_logs()
+
+    @work(thread=True, exclusive=True, group="diagnose-poll", exit_on_error=False)
+    def poll_logs(self) -> None:
+        """Read the log tails again and merge them into this session's history; Azure state is reused."""
+        try:
+            window, groups, problems = read_logs(self.app.az, self.target, self._targets, self.buffer)
+        except Exception:
+            return  # a failed poll keeps what is shown
+        data = dict(self._base, log_window=window, error_groups=groups)
+        data["errors"] = list(self._base["errors"]) + problems
+        findings = analyze(self.target, **data)
+        self._point_logs(findings, self._targets[0][:3] if self._targets else None)
+        self.app.call_from_thread(self._show, findings, self._checked_text(data), True)
+
+    @staticmethod
+    def _point_logs(findings: list[Finding], target) -> None:
+        if target:
+            for f in findings:
+                if f.category == "console" and not f.target:
+                    f.target = target
+
+    @staticmethod
+    def _checked_text(data: dict) -> str:
         revs, reps = len(data["revisions"]), sum(len(r) for r in data["replicas"].values())
         events = len(data["system_lines"])
-        checked = (f"{revs} rev{'s' if revs != 1 else ''} · {reps} replica{'s' if reps != 1 else ''} · "
-                   f"{events} event{'s' if events != 1 else ''}")
-        call(self._show, findings, checked)
+        window: ev.Window = data.get("log_window") or ev.window_of([])
+        return (f"{revs} rev{'s' if revs != 1 else ''} · {reps} replica{'s' if reps != 1 else ''} · "
+                f"{events} event{'s' if events != 1 else ''} · logs: {window.describe()}")
 
-    def _show(self, findings: list[Finding], checked: str) -> None:
+    def _show(self, findings: list[Finding], checked: str, polled: bool = False) -> None:
         self.findings, self.checked = findings, checked
         t = Text()
         logs_hint_shown = False
         for f in findings:
             label, style = BADGE.get(f.severity, ("", ""))
             t.append(f" {label} ", style=style)
-            t.append(f"  {f.title}\n", style="bold")
+            t.append(f"  {f.title}", style="bold")
+            if f.confidence:
+                t.append(f"   confidence {f.confidence.upper()}",
+                         style=f"bold {C_OK}" if f.confidence == HIGH else "dim" if f.confidence == LOW else C_KEY)
+            t.append("\n")
             if f.detail:
                 t.append(f"   {f.detail}\n")
             for line in f.evidence:
@@ -181,7 +250,8 @@ class DiagnoseScreen(K9sScreen):
         problems = [f for f in findings if f.severity in (CRITICAL, WARNING)]
         self.set_frame("why", self.target.name, len(problems))
         self.query_one("#frame").border_subtitle = checked
-        self.app._pet_react("error" if problems else "success", 4.0)
+        if not polled:
+            self.app._pet_react("error" if problems else "success", 4.0)
         self.refresh_chrome()
 
     # ---- actions

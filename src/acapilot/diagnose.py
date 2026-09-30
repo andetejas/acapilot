@@ -10,11 +10,15 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from . import evidence as ev
 from .models import AppInfo
 from .util import _p
 
 CRITICAL, WARNING, INFO, OK = "critical", "warning", "info", "ok"
 RANK = {CRITICAL: 0, WARNING: 1, INFO: 2, OK: 3}
+HIGH, MEDIUM, LOW = "high", "medium", "low"
+# Findings read straight from Azure's state or configuration: the strongest evidence there is.
+STATE_CATEGORIES = {"provisioning", "stopped", "rev-fail", "restarts", "not-ready", "unhealthy", "idle", "probe-port"}
 
 
 @dataclass
@@ -26,6 +30,8 @@ class Finding:
     hints: list[str] = field(default_factory=list)
     target: tuple[str, str, str] | None = None  # (revision, replica, container) worth opening logs for
     category: str = ""
+    confidence: str = ""                         # high / medium / low, set by analyze()
+    signals: set = field(default_factory=set)    # kinds of evidence behind it: state, event, log
 
 
 @dataclass
@@ -148,10 +154,33 @@ def _probe_port_mismatch(app_json: dict, template: dict) -> Finding | None:
     return None
 
 
+def _confidence(f: Finding, window: ev.Window | None) -> str:
+    """How much to trust a finding: Azure state beats Azure events, which beat the app's own log lines.
+
+    Log lines only count for more than LOW when the window read is large enough and has timestamps.
+    """
+    if f.severity == OK or f.category in ("", "ok"):
+        return ""
+    if f.category in STATE_CATEGORIES or "state" in f.signals or len(f.signals) >= 2:
+        return HIGH
+    if f.category == "events":
+        return LOW
+    if "event" in f.signals:
+        return MEDIUM
+    if "log" in f.signals or f.category == "console":
+        return MEDIUM if window and window.strong else LOW
+    return MEDIUM
+
+
 def analyze(app: AppInfo, app_json: dict | None, revisions: list, replicas: dict[str, list],
             system_lines: list[str] | None = None, console_lines: list[str] | None = None,
-            errors: list[str] | None = None) -> list[Finding]:
-    """Findings for one app, most severe first. Always returns at least one finding."""
+            errors: list[str] | None = None, log_window: ev.Window | None = None,
+            error_groups: list[ev.ErrorGroup] | None = None) -> list[Finding]:
+    """Findings for one app, most severe first. Always returns at least one finding.
+
+    With error_groups (from all replicas) the container-output finding shows counts and the window they were
+    counted in, and only says errors started after the latest deployment when the window proves it.
+    """
     app_json = app_json or {}
     props = app_json.get("properties") or {}
     findings: list[Finding] = []
@@ -174,6 +203,7 @@ def analyze(app: AppInfo, app_json: dict | None, revisions: list, replicas: dict
             findings.append(finding)
         elif RANK[severity] < RANK[finding.severity]:
             finding.severity = severity
+        finding.signals.add("log" if source == "log" else "event" if source == "event" else "state")
         line = f"{source}: {_clip(text)}"
         if line not in finding.evidence and len(finding.evidence) < 5:
             finding.evidence.append(line)
@@ -256,13 +286,19 @@ def analyze(app: AppInfo, app_json: dict | None, revisions: list, replicas: dict
                                 evidence=other_warnings, category="events"))
 
     # Error lines from the container's own output.
-    errors_out = [_clip(x) for x in console_lines or [] if x.strip()]
-    for text in errors_out:
-        add_evidence(text, "log")
-    if errors_out:
-        findings.append(Finding(WARNING if app.status not in ("UP", "IDLE") else INFO,
-                                "Recent errors in the container output", evidence=errors_out[-6:],
-                                hints=["Press l to follow the live log."], category="console"))
+    if error_groups is not None:
+        for group in error_groups:
+            add_evidence(group.sample, "log")
+        if error_groups:
+            findings.append(_console_finding(app, revisions, error_groups, log_window))
+    else:
+        errors_out = [_clip(x) for x in console_lines or [] if x.strip()]
+        for text in errors_out:
+            add_evidence(text, "log")
+        if errors_out:
+            findings.append(Finding(WARNING if app.status not in ("UP", "IDLE") else INFO,
+                                    "Recent errors in the container output", evidence=errors_out[-6:],
+                                    hints=["Press l to follow the live log."], category="console"))
 
     if mismatch := _probe_port_mismatch(app_json, template):
         findings.append(mismatch)
@@ -284,15 +320,43 @@ def analyze(app: AppInfo, app_json: dict | None, revisions: list, replicas: dict
         findings.append(Finding(OK, "No problems found",
                                 f"Status {app.status}; {app.replicas or 0} replica(s) running on {primary or '-'}.",
                                 category="ok"))
+    for f in findings:
+        f.confidence = _confidence(f, log_window)
     findings.sort(key=lambda f: RANK.get(f.severity, 9))
     return findings
+
+
+def _console_finding(app: AppInfo, revisions: list, groups: list[ev.ErrorGroup],
+                     window: ev.Window | None) -> Finding:
+    """Grouped errors from all replicas, with the window they were counted in and, when provable, whether they
+    started after the latest deployment."""
+    total = sum(g.count for g in groups)
+    detail = f"{total} error line{'s' if total != 1 else ''} in the {window.describe() if window else 'lines read'}."
+    if window and window.session_since:
+        detail += f" History collected in memory since {ev.ist(window.session_since)} IST."
+    name, deployed_at = ev.newest_revision(revisions)
+    if deployed_at:
+        when = f"revision {name} was created ({ev.ist(deployed_at)} IST)"
+        started = ev.after_deployment(groups[0], deployed_at)
+        if started is True:
+            detail += f" The most frequent error first appears after {when}."
+        elif started is False:
+            detail += f" The most frequent error was already happening before {when}."
+        else:
+            detail += (f" The window starts after {when}, so it cannot show whether these errors started with "
+                       "that deployment." if groups[0].first else "")
+    return Finding(WARNING if app.status not in ("UP", "IDLE") else INFO, "Recent errors in the container output",
+                   detail, evidence=[g.describe() for g in groups[:6]],
+                   hints=["Press l to follow the live log. Counts cover only the window above, not all history."],
+                   category="console", signals={"log"})
 
 
 def report_text(app: AppInfo, findings: list[Finding]) -> str:
     """Plain-text report for copying into a ticket or chat."""
     lines = [f"acapilot diagnosis: {app.name} ({app.env}) status {app.status}", ""]
     for f in findings:
-        lines.append(f"[{f.severity.upper()}] {f.title}")
+        lines.append(f"[{f.severity.upper()}{' · confidence ' + f.confidence.upper() if f.confidence else ''}]"
+                     f" {f.title}")
         if f.detail:
             lines.append(f"  {f.detail}")
         lines.extend(f"  - {e}" for e in f.evidence)

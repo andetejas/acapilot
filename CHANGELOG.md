@@ -6,6 +6,20 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Compare environments (`c`).** Select an app and press `c` to see it next to the same app in another
+  environment (DEV ↔ UAT): image, revisions and traffic, CPU and memory, scaling rules, environment variables,
+  Key Vault references, probes, ingress and identity. Values that differ only by the environment name are marked
+  as expected. Secret values are never read; values that look like secrets are masked and compared by fingerprint.
+  `y` copies the differences for a ticket.
+- **Why is it failing? (`w`) reads every replica.** Container output from up to 6 replicas is read in parallel
+  (one auth call instead of three per replica), similar errors are grouped with a count and first/last time,
+  and each count says which log window it covers. "Started after the deployment" is claimed only when the
+  window reaches back that far.
+- While the diagnosis is open, logs are read again every 45 seconds and kept in memory for the session, so the
+  history grows during an investigation. Nothing is written to disk.
+- Every finding shows a confidence: HIGH for Azure's own state, MEDIUM for system events or a large log window,
+  LOW for a few log lines.
+
 ## 0.1.1
 
 - **1.0.0 was released by mistake and is withdrawn.** The version bump read "[major]" from a commit description

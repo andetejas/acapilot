@@ -17,6 +17,7 @@ from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
 from ..util import _p
 from .apps import AppsScreen
 from .chrome import K9sScreen, Pet
+from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
@@ -64,7 +65,8 @@ class Acapilot(App):
     #ctrs {{ height: auto; max-height: 10; }}
     #ctr_scroll {{ height: 1fr; margin-top: 1; }}
     #raw {{ height: 1fr; }}
-    ConfirmScreen, HelpScreen, PackageFolderScreen, FilterScreen {{ align: center middle; }}
+    ConfirmScreen, HelpScreen, PackageFolderScreen, FilterScreen, PickAppScreen {{ align: center middle; }}
+    #pick {{ height: auto; max-height: 20; margin: 1 0; }}
     #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
     #help {{ width: 88; height: 80%; padding: 1 2; border: round {C_BORDER}; background: $surface; }}
     """
@@ -83,6 +85,7 @@ class Acapilot(App):
         self.alert = False
         self._auth_notice_shown = False
         self.update_info: updates.UpdateInfo | None = None
+        self.log_buffers: dict = {}  # app id -> evidence.SessionBuffer; log history for this session, memory only
 
     def on_mount(self) -> None:
         self.register_theme(Theme(
@@ -121,6 +124,8 @@ class Acapilot(App):
                                 lambda target=target: self.push_screen(AppScreen(target)))
             yield SystemCommand(f"Why {label}", "Open the evidence-based diagnosis",
                                 lambda target=target: self.push_screen(DiagnoseScreen(target)))
+            yield SystemCommand(f"Compare {label}", "Compare this app with the same app in another environment",
+                                lambda target=target: start_compare(self, target, apps_screen.all_apps))
             yield SystemCommand(f"Describe {label}", "Show app configuration",
                                 lambda target=target: self.push_screen(DescribeScreen(target)))
             yield SystemCommand(f"Logs {label}", "Choose a running replica and follow its logs",

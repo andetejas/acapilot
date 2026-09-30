@@ -34,13 +34,13 @@ class MockAzure:
                                               "uat": "Express"}[env.rsplit("-", 1)[1]]})
                 reps = {"up": 2, "idle": 0, "revfail": 1, "unhealthy": 1, "failed": 0}[s]
                 self.revs[app_id] = [{"name": ready, "properties": {
-                    "template": self._template(name, i),
+                    "template": self._template(name, i, env),
                     "active": True, "replicas": reps, "trafficWeight": 100, "createdTime": "2026-09-10T08:00:00Z",
                     "healthState": "Unhealthy" if s == "unhealthy" else "Healthy",
                     "runningState": "Failed" if s == "failed" else "Running"}}]
                 if s == "revfail":
                     self.revs[app_id].append({"name": latest, "properties": {
-                        "template": self._template(name, i + 1),
+                        "template": self._template(name, i + 1, env),
                         "active": False, "replicas": 0, "trafficWeight": 0, "createdTime": "2026-09-15T08:00:00Z",
                         "healthState": "Unhealthy", "runningState": "Failed",
                         "runningStateDetails": "Deployment Progress Deadline Exceeded. 0/1 replicas ready. "
@@ -51,14 +51,22 @@ class MockAzure:
     def _image(name, i):
         return f"acrrfccompass.azurecr.io/compass/{name}:1.0.1090{i:02d}"
 
-    def _template(self, name, i):
+    def _template(self, name, i, env="rfc-compass-cae-dev"):
+        short = env.rsplit("-", 1)[1]
+        # A few realistic differences between environments, for the compare screen.
+        memory = "2Gi" if (short == "uat" and name == "ms-billing-service") else "1Gi"
+        min_replicas = 0 if (short == "qa" and name == "ms-pricing-service") else 1
+        extra = [{"name": "FEATURE_NEW_PRICING", "value": "true"}] if short == "dev" else []
         return {
             "containers": [{
                 "name": name, "image": self._image(name, i),
-                "resources": {"cpu": 0.5, "memory": "1Gi"},
+                "resources": {"cpu": 1.0 if memory == "2Gi" else 0.5, "memory": memory},
                 "env": [
-                    {"name": "SPRING_PROFILES_ACTIVE", "value": "dev"},
+                    {"name": "SPRING_PROFILES_ACTIVE", "value": short},
                     {"name": "SERVER_PORT", "value": "8080"},
+                    {"name": "PRICING_URL", "value": f"https://pricing-{short}.compass.example.com"},
+                    {"name": "HTTP_TIMEOUT_MS", "value": "5000" if short == "uat" else "30000"},
+                    *extra,
                     {"name": "DB_PASSWORD", "secretRef": "db-password"},
                     {"name": "SERVICEBUS_CONNECTION", "secretRef": "servicebus-connection"},
                 ],
@@ -70,7 +78,7 @@ class MockAzure:
                 "volumeMounts": [{"volumeName": "config", "mountPath": "/app/config"}],
             }],
             "initContainers": [],
-            "scale": {"minReplicas": 1, "maxReplicas": 5, "rules": [
+            "scale": {"minReplicas": min_replicas, "maxReplicas": 5, "rules": [
                 {"name": "http-scaler", "http": {"metadata": {"concurrentRequests": "50"}}}]},
             "volumes": [{"name": "config", "storageType": "Secret"}],
         }
@@ -98,7 +106,8 @@ class MockAzure:
                                                                 "action": "Allow"}]},
                         "secrets": [{"name": "db-password"},
                                     {"name": "servicebus-connection",
-                                     "keyVaultUrl": "https://kv-compass-dev.vault.azure.net/secrets/sb-conn",
+                                     "keyVaultUrl": f"https://kv-compass-{row['env'].rsplit('-', 1)[1]}"
+                                                    ".vault.azure.net/secrets/sb-conn",
                                      "identity": "id-compass"}],
                         "registries": [{"server": "acrrfccompass.azurecr.io", "identity": "id-compass"}],
                         "dapr": {"enabled": False},
@@ -174,6 +183,27 @@ class MockAzure:
                 "ERROR Failed to connect to database: timeout after 30s",
                 "java.lang.OutOfMemoryError: Java heap space")]
         return [json.dumps({"TimeStamp": stamp, "Log": "INFO  all good"})]
+
+    def log_tails(self, app, targets, tail=300, max_lines=400, workers=4):
+        """Tails per container: repeated timeouts on unhealthy apps, so grouping and windows can be tried."""
+        time.sleep(0.05)
+        scenario = self.scenario.get(app.id, "up")
+        out = {}
+        for rev, rep, cname, _endpoint in targets:
+            lines = []
+            for k in range(60):
+                stamp = f"2026-09-21T07:{k // 6 + 50:02d}:{(k % 6) * 10:02d}Z"
+                if scenario in ("unhealthy", "failed") and k % 3 == 0:
+                    msg = f"ERROR Timeout after 30000ms calling pricing-api at 10.0.4.{k % 7}:8080 (request {k})"
+                elif scenario in ("unhealthy", "failed") and k % 10 == 1:
+                    msg = "java.lang.OutOfMemoryError: Java heap space"
+                elif scenario == "revfail" and k % 5 == 0:
+                    msg = "ERROR Readiness check never arrived on port 3000"
+                else:
+                    msg = f"INFO  handled request {k} in {k % 40 + 5}ms"
+                lines.append(json.dumps({"TimeStamp": stamp, "Log": msg}))
+            out[(rev, rep, cname)] = lines[-tail:]
+        return out, {}
 
     def restart_revision(self, app_id, revision):
         time.sleep(0.2)

@@ -23,6 +23,7 @@ from ..diagnose import CRITICAL, WARNING, analyze
 from ..models import AppInfo
 from ..util import _p, clip, deployed_text, image_tag, rev_suffix, short_image
 from .chrome import K9sScreen
+from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
@@ -37,13 +38,14 @@ PROBLEMS = "problems"
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("w", "Why?"), ("l", "Logs"), ("d", "Describe"), ("/", "Search"), ("f", "Filters"),
-             ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"), ("r", "Refresh"),
-             ("U", "Upgrade"), ("q", "Quit"))
+    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("l", "Logs"), ("d", "Describe"), ("/", "Search"),
+             ("f", "Filters"), ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"),
+             ("r", "Refresh"), ("U", "Upgrade"), ("q", "Quit"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
         Binding("w", "why", "Why failing?"),
+        Binding("c", "compare", "Compare envs"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("slash", "filter", "Search"),
@@ -875,3 +877,7 @@ class AppsScreen(K9sScreen):
     def action_why(self) -> None:
         if app := self._selected():
             self.app.push_screen(DiagnoseScreen(app))
+
+    def action_compare(self) -> None:
+        if app := self._selected():
+            start_compare(self.app, app, self.all_apps)

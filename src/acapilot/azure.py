@@ -424,6 +424,60 @@ class AzureClient:
                 errors.append(f"az CLI: {exc}")
         raise AzureError(" | ".join(errors) or "no log source available")
 
+    def log_tails(self, app: AppInfo, targets: list[tuple[str, str, str, str]], tail: int = 300,
+                  max_lines: int = 400, workers: int = 4) -> tuple[dict, dict]:
+        """Last lines of several containers at once, for the investigation.
+
+        targets: (revision, replica, container, logStreamEndpoint) - the endpoint comes from the replica list the
+        caller already read, so this costs one auth-token call in total instead of three calls per replica.
+        Returns ({(revision, replica, container): [raw lines]}, {same key: error text}).
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        token, token_error = "", ""
+        if self.log_mode in ("auto", "rest") and any(t[3] for t in targets):
+            try:
+                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+            except AzureError as exc:
+                token_error = f"auth token: {exc}"
+
+        def one(target):
+            rev, rep, cname, endpoint = target
+            problems = [token_error] if token_error else []
+            if token and endpoint:
+                sep = "&" if "?" in endpoint else "?"
+                try:
+                    lines, close = self._open_rest_stream(self._http, f"{endpoint}{sep}follow=false", token,
+                                                          cname, tail, "json")
+                    try:
+                        out = []
+                        for line in lines:
+                            out.append(line)
+                            if len(out) >= max_lines:
+                                break
+                        return target, out, ""
+                    finally:
+                        close()
+                except AzureError as exc:
+                    problems.append(str(exc))
+            if self.log_mode in ("auto", "az"):
+                try:
+                    return target, self._az_recent(app, "console", rev, rep, cname, tail, max_lines), ""
+                except AzureError as exc:
+                    problems.append(f"az CLI: {exc}")
+            return target, [], " | ".join(problems) or "no log source available"
+
+        lines, errors = {}, {}
+        if not targets:
+            return lines, errors
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(targets)))) as pool:
+            for target, out, error in pool.map(one, targets):
+                key = target[:3]
+                lines[key] = out
+                if error:
+                    errors[key] = error
+        return lines, errors
+
     def _event_urls(self, app: AppInfo):
         try:
             live = _p(self._call("GET", f"{ARM}{app.id}?api-version={API}").json(), "eventStreamEndpoint", "")

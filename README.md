@@ -32,7 +32,8 @@ If you know [k9s](https://k9scli.io) for Kubernetes, acapilot is the same idea f
 | Area | What you get |
 |---|---|
 | **App list** | Every container app in the selected subscriptions, with a status symbol (● UP, ◌ DEPLOYING, ▲ REV-FAIL, ✖ FAILED, …), image tag, replicas, region and deployment time. Search, filter by status / environment type / region, or show only problems. |
-| **Why is it failing?** (`w`) | A plain-language diagnosis built from revisions, replicas, Azure system events and the container's error output, with evidence and next steps. |
+| **Why is it failing?** (`w`) | A plain-language diagnosis built from revisions, replicas, Azure system events and the error output of all replicas, with evidence, a confidence level and next steps. Error counts always say which log window they cover. |
+| **Compare environments** (`c`) | The same app in two environments (DEV ↔ UAT) side by side: image, revisions and traffic, CPU/memory, scaling, environment variables, Key Vault references, probes, ingress and identity. Secret values are never read or shown. |
 | **Logs** (`l`) | App output and Azure system events in one stream, each line tagged **App/System** and **OUT/ERR/STS**, like the portal. Filter, pause, mark, copy and save. |
 | **Describe** (`d`) | Configuration of an app or revision in tabs, with secrets masked. |
 | **Revisions and replicas** (`Enter`) | Active and inactive revisions, traffic split, replicas and containers; restart a revision. |
@@ -147,6 +148,7 @@ acapilot opens on the **Apps** screen. A typical session:
 | `v` | Show or hide the preview panel |
 | `Enter` | App details: revisions and replicas |
 | `w` | Why is it failing? |
+| `c` | Compare with the same app in another environment |
 | `d` | Describe |
 | `l` | Logs |
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
@@ -160,13 +162,51 @@ acapilot opens on the **Apps** screen. A typical session:
 ### Why is it failing? (`w`)
 
 acapilot reads the app's configuration, its revisions (including a newest revision that never became ready),
-replica and container state, recent Azure system events and the error lines from the most suspicious container,
-then lists findings, most severe first, each with its evidence and what to try next.
+replica and container state, recent Azure system events, and the last 300 lines of container output from every
+replica (up to 6, restarted and not-ready ones first, read in parallel). It then lists findings, most severe first,
+each with its evidence, a **confidence** and what to try next.
 
 It recognises, among others: images that cannot be pulled, containers out of memory, Key Vault secrets that cannot
 be read, apps not listening on the ingress target port, failing health probes, crash loops, missing capacity or
 quota, and probes pointing at a different port than ingress. On this screen `l` opens the logs of the culprit
 container, `y` copies the report for a ticket or chat, and `r` checks again. Secret values are never shown.
+
+**Honest about live logs.** Live log tails only reach back a few hundred lines per replica, so:
+
+- Similar error lines are grouped with a count and first/last time, e.g.
+  `×147 Timeout after 30000ms calling pricing-api (first 13:20, last 13:29 IST, 3 replicas)`, and the finding
+  says which window the count covers ("in the last 600 lines from 2 replicas, since 21 Sep 13:20 IST").
+- "Started after the deployment" is only claimed when the log window reaches back past the newest revision's
+  creation time. Otherwise acapilot says it cannot tell.
+- While the screen is open, acapilot reads the tails again every 45 seconds and merges them into an in-memory
+  history for this session (duplicates removed). Nothing is written to disk; it is gone when acapilot closes.
+- A restarted container's crash output is usually gone from the live stream; the restart count and exit code
+  (read from Azure) are the stronger evidence there. For real history, send the environment's logs to
+  Log Analytics.
+
+**Confidence** follows the kind of evidence: **HIGH** for Azure's own state or configuration (or two kinds of
+evidence agreeing), **MEDIUM** for Azure system events or container output from a large, timestamped window, and
+**LOW** for a few log lines or lines without timestamps.
+
+### Compare environments (`c`)
+
+Select an app and press `c`. acapilot finds the same app in other environments by name, ignoring environment
+words such as `dev`, `uat` or `prd` (`orders-api-dev` matches `orders-api-uat`), and asks which one when there are
+several. Both apps' configuration is read (one call each) and lined up:
+
+| Area | Compared |
+|---|---|
+| Image | Image and tag of every container (and init container) |
+| Revisions & traffic | Revision mode, traffic split, number of active revisions |
+| CPU & memory | Per container |
+| Scaling | Min/max replicas and every scale rule |
+| Environment variables | Names and plain values; secret references by name; values that look like secrets are masked and compared by fingerprint only |
+| Secrets & Key Vault | Which secrets exist, which Key Vault and identity each one uses (never the value) |
+| Health probes, ingress, identity | Probe paths/ports/timing, exposure, target port, IP restrictions, custom domains, workload profile, managed identities, registry pull identity |
+
+`≠` marks a real difference, `◀`/`▶` an item that exists on one side only, and `≈` a value that differs only by
+the environment name (`https://pricing-dev…` vs `https://pricing-uat…`), which is usually expected. Only
+differences are shown; `a` shows every item, `s` swaps the sides and `y` copies the differences for a ticket.
 
 ### App details and logs
 
@@ -226,12 +266,14 @@ src/acapilot/
   config.py       ~/.acapilot/config.toml and option precedence
   azure.py        Azure CLI credential, Resource Graph, ARM REST, logs, retries and throttling
   models.py       apps, revisions and status rules
-  diagnose.py     rules that turn Azure data into findings (no Azure calls)
+  diagnose.py     rules that turn Azure data into findings, with confidence (no Azure calls)
+  evidence.py     log windows, grouped errors, deployment correlation, in-memory session history
+  compare.py      environment comparison: pairing, snapshots, masking, differences (no Azure calls)
   logs.py         timestamp normalisation and log styling
   updates.py      update check and Chocolatey upgrade hand-off
   terminal.py     shell hand-off and clipboard
   mock.py         offline sample data for --mock and tests
-  ui/             Textual screens: apps, detail, describe, diagnose, logs, header/footer, dialogs
+  ui/             Textual screens: apps, detail, describe, diagnose, compare, logs, header/footer, dialogs
 scripts/          install.ps1, packaging, release zip, version bump, install test
 .github/workflows ci.yml, version-on-main.yml, release.yml
 tests/            unit tests and offline UI tests
