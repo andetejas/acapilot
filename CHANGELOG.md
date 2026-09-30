@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.3
+
 - **`acapilot doctor`** checks the setup in one go and says how to fix each problem: config file, proxy and CA
   certificate, Azure CLI version and containerapp extension, sign-in, Azure access and the subscription filter,
   visible container apps, Chocolatey and the update folder, the terminal, and crash logs. Read-only; exit code 1
@@ -199,6 +201,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
