@@ -31,6 +31,14 @@ class AppInfo:
     checked_at: float = 0.0   # time.monotonic() of the last successful revisions read
     stale: bool = False       # the last read failed (for example throttled), so the status shown is older
     cached_deployed: str = "" # deployment timestamp from the inventory cache; revisions are never cached
+    deployed_by: str = ""     # optional attribution supplied by a deployedBy resource tag
+    restart_state: str = ""
+    restart_revision: str = ""
+    restart_message: str = ""
+    restart_started_at: float = 0.0
+    restart_deadline: float = 0.0
+    restart_before: list[str] = field(default_factory=list)
+    restart_before_restarts: int = 0
 
     @property
     def fingerprint(self) -> tuple[str, str, str, str]:
@@ -44,7 +52,7 @@ class AppInfo:
                    sub=g("subscriptionId"), location=g("location"), prov=g("prov"),
                    running=g("running"), latest=g("latest"), ready=g("ready"),
                    fqdn=g("fqdn"), event_stream=g("eventStream"), image=g("image"), env_type=g("envType"),
-                   container_count=int(r.get("containerCount") or 0))
+                   container_count=int(r.get("containerCount") or 0), deployed_by=g("deployedBy"))
 
     @property
     def active(self) -> list:

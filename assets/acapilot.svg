@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">ACAPILOT cloud and container mark</title>
+  <desc id="desc">A cyan cloud connected to three container app instances on a deep navy field.</desc>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#0b1726"/>
+
+  <path d="M77 116c-17 0-25-10-25-24 0-14 11-25 25-26 6-18 21-27 39-27 14 0 25 7 32 19 6-3 12-5 18-5 19 0 33 15 33 34 12 4 19 14 19 21 0 7-8 8-21 8z"
+        fill="none" stroke="#50e6ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
+
+  <g fill="none" stroke="#4fb4ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="8">
+    <path d="M128 119v29M77 148h102M77 148v15M128 148v15M179 148v15"/>
+  </g>
+  <g fill="#102338" stroke="#d9f4ff" stroke-width="5">
+    <rect x="55" y="163" width="44" height="53" rx="9"/>
+    <rect x="106" y="163" width="44" height="53" rx="9"/>
+    <rect x="157" y="163" width="44" height="53" rx="9"/>
+  </g>
+  <g fill="#50e6ff">
+    <rect x="68" y="178" width="18" height="23" rx="4"/>
+    <rect x="119" y="178" width="18" height="23" rx="4"/>
+    <rect x="170" y="178" width="18" height="23" rx="4"/>
+  </g>
+  <circle cx="128" cy="189.5" r="4" fill="#f0a45d"/>
+</svg>

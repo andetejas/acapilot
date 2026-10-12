@@ -39,7 +39,9 @@ def logo_box(lines: list[str]) -> str:
     return "\n".join(rows)
 
 
-LOGO_TITLE = "☁  A C A P I L O T  ☁"
+LOGO_MARK = "☁"
+LOGO_WORDMARK = "A C A P I L O T"
+LOGO_TITLE = f"{LOGO_MARK}  {LOGO_WORDMARK}"
 LOGO_SUBTITLE = "Azure Container Apps · by Ande"
 LOGO = logo_box([LOGO_TITLE, LOGO_SUBTITLE])  # 4 lines, the height of the compact header
 

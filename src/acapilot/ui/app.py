@@ -50,7 +50,6 @@ class Acapilot(App):
     #pills {{ width: 1fr; height: 1; padding-left: 2; }}
     #preview {{ height: auto; max-height: 5; padding: 0 1; border-top: solid {C_BORDER}; }}
     #statusbar {{ height: 1; padding: 0 1; }}
-    #crumbs-bar {{ height: 1; padding: 0 1; }}
     #crumbs {{ height: auto; padding: 0 1; }}
     #info {{ height: auto; padding: 0 1; }}
     DataTable {{ height: 1fr; background: #000000; }}

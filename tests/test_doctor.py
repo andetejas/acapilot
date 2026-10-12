@@ -24,8 +24,8 @@ AZ_OK = {"version": (0, json.dumps({"azure-cli": "2.64.0", "extensions": {"conta
 
 
 class FakeClient:
-    def __init__(self, apps=12, fail=None):
-        self.apps, self.fail = apps, fail
+    def __init__(self, apps=12, fail=None, endpoint="", probe_error=None):
+        self.apps, self.fail, self.endpoint, self.probe_error = apps, fail, endpoint, probe_error
 
     def subscriptions(self):
         if self.fail:
@@ -33,7 +33,14 @@ class FakeClient:
         return [{"subscriptionId": "s1", "displayName": "RFC-COMMON-NPRD-02"}]
 
     def graph(self, query, subs):
+        if query == doctor.GRAPH_LOG_ENDPOINT:
+            return [{"endpoint": self.endpoint}] if self.endpoint else []
         return [{"apps": self.apps}]
+
+    def probe_https(self, endpoint):
+        assert endpoint == self.endpoint
+        if self.probe_error:
+            raise self.probe_error
 
 
 def results(cfg=None, answers=None, client=None, which=None, system="Linux", env=None, tmp_path=None):
@@ -69,7 +76,17 @@ def test_not_signed_in_says_how_to_sign_in(tmp_path):
 def test_certificate_problem_points_at_the_ca_bundle(tmp_path):
     client = FakeClient(fail=AzureError("Network error: SSLError certificate verify failed"))
     r = results(client=client, tmp_path=tmp_path)
-    assert r["Azure access"].status == doctor.FAIL and "ca_bundle" in r["Azure access"].fix
+    assert r["Azure access"].status == doctor.FAIL
+    assert "system trusted root store" in r["Azure access"].fix and "ca_bundle" in r["Azure access"].fix
+
+
+def test_doctor_probes_aca_log_host_and_explains_tls_failure(tmp_path):
+    ok = results(client=FakeClient(endpoint="https://westeurope.azurecontainerapps.dev"), tmp_path=tmp_path)
+    assert ok["ACA log host"].status == doctor.PASS
+    failed = results(client=FakeClient(endpoint="https://westeurope.azurecontainerapps.dev",
+                                       probe_error=OSError("certificate verify failed")), tmp_path=tmp_path)
+    assert failed["ACA log host"].status == doctor.FAIL
+    assert "acapilot export-ca" in failed["ACA log host"].fix
 
 
 def test_old_cli_no_apps_and_unknown_subscription_filter_are_warnings(tmp_path):

@@ -6,11 +6,11 @@ Usage (from repo root):
 
 Produces a single-file console executable: dist/acapilot(.exe)
 
-No package resources (no .tcss/.png/.svg) exist in src/acapilot — all
-Textual styling is inline Python (see ui/app.py CSS string) — so no extra
-`datas=[...]` entries are needed today. If binary assets are added later,
-list them here explicitly and re-run this build.
+The SVG is editable source art; the ICO is applied to the Windows executable
+at build time and is not a runtime package resource.
 """
+import os
+
 from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
@@ -27,6 +27,7 @@ a = Analysis(
     hiddenimports=textual_hidden + [
         "acapilot",
         "acapilot.cli",
+        "acapilot.ca_bundle",
         "acapilot.azure",
         "acapilot.config",
         "acapilot.inventory_cache",
@@ -54,6 +55,7 @@ a = Analysis(
         "acapilot.ui.diagnose",
         "acapilot.ui.logs",
         "acapilot.ui.modals",
+        "acapilot.ui.restart",
     ],
     hookspath=[],
     hooksconfig={},
@@ -82,6 +84,7 @@ exe = EXE(
     console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
+    icon=os.path.join(SPECPATH, "assets", "acapilot.ico"),  # noqa: F821 - defined by PyInstaller
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,

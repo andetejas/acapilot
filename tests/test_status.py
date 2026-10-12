@@ -65,6 +65,33 @@ def test_from_graph_reads_image_and_env():
                             "subscriptionId": "sub", "image": "acr.io/team/svc:1.2.3",
                             "containerCount": 2})
     assert (a.image, a.container_count, a.env) == ("acr.io/team/svc:1.2.3", 2, "dev")
+    tagged = AppInfo.from_graph({"deployedBy": "alex.lee@example.com"})
+    assert tagged.deployed_by == "alex.lee@example.com"
+
+
+def test_restart_is_confirmed_by_new_ready_replicas_and_times_out(monkeypatch):
+    from acapilot.ui.restart import expire_restart, observe_restart, prepare_restart
+
+    target = app()
+    prepare_restart(target, "r2", ["r2-old"])
+    assert not observe_restart(target, [({"name": "r2"}, [{
+        "name": "r2-new",
+        "properties": {"runningState": "Running", "createdTime": "2026-09-22T05:44:00Z",
+                       "containers": [{"ready": False, "restartCount": 0}]},
+    }], "")])
+    assert target.restart_state == "restarting" and "0/1 ready" in target.restart_message
+    assert observe_restart(target, [({"name": "r2"}, [{
+        "name": "r2-new",
+        "properties": {"runningState": "Running", "createdTime": "2026-09-22T05:44:00Z",
+                       "containers": [{"ready": True, "restartCount": 0}]},
+    }], "")])
+    assert (target.restart_state == "restarted" and "replica new ready" in target.restart_message
+            and "created 11:14 IST" in target.restart_message and "restarts 0 (before 0)" in target.restart_message)
+
+    prepare_restart(target, "r2", ["r2-old"])
+    monkeypatch.setattr("acapilot.ui.restart.time.monotonic", lambda: target.restart_deadline + 1)
+    assert expire_restart(target)
+    assert target.restart_state == "failed" and "3 minutes" in target.restart_message
 
 
 def test_revision_suffix_drops_the_app_name():

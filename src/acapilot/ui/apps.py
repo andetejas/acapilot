@@ -5,7 +5,6 @@ import time
 import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 
 from rich.text import Text
 from textual import on, work
@@ -21,29 +20,32 @@ from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
 from ..models import AppInfo
-from ..util import _p, clip, deployed_text, image_tag, rev_suffix, short_image
+from ..util import _p, clip, deployed_text, deployment_badges, image_tag, now_ist, rev_suffix, short_image
 from .chrome import K9sScreen
 from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
-from .modals import ContextScreen, FilterScreen, HelpScreen
+from .modals import ConfirmScreen, ContextScreen, FilterScreen, HelpScreen
+from .restart import expire_restart, fail_restart, observe_restart, prepare_restart
 
 # (header, key, width). ENVIRONMENT is left out while one environment is selected: every row would repeat it.
 COLUMNS = (("STATUS", "status", 13), ("ENVIRONMENT", "env", 24), ("APP", "name", 30), ("REPLICAS", "replicas", 8),
-           ("TAG", "image", 24), ("DEPLOYED", "deployed", 22), ("NOTE", "detail", None))
+           ("TAG", "image", 24), ("DEPLOYED", "deployed", 22), ("BY", "deployer", 5), ("NOTE", "detail", None))
 PROBLEMS = "problems"
 
 
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("l", "Logs"), ("d", "Describe"), ("/", "Search"),
+    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("l", "Logs"), ("d", "Describe"), ("R", "Restart"),
+             ("/", "Search"),
              ("f", "Filters"), ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"),
-             ("r", "Refresh"), ("U", "Upgrade"), ("q", "Quit"))
+             ("U", "Upgrade"), ("q", "Quit"))
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
+        Binding("R", "restart", "Restart"),
         Binding("w", "why", "Why failing?"),
         Binding("c", "compare", "Compare envs"),
         Binding("x", "shell", "Shell (new tab)"),
@@ -60,7 +62,6 @@ class AppsScreen(K9sScreen):
         Binding("p", "problems", "Problems"),
         Binding("o", "portal", "Portal"),
         Binding("u", "url", "URL"),
-        Binding("r", "reload", "Refresh"),
         Binding("s", "cycle_sort", "Sort"),
         Binding("S", "reverse_sort", "Reverse sort", show=False),
         Binding("escape", "clear_filter", "Clear", show=False),
@@ -136,6 +137,10 @@ class AppsScreen(K9sScreen):
     def on_screen_resume(self) -> None:
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
+        self._rebuild()
+        for app in self.all_apps:
+            if app.restart_state == "restarting":
+                self._watch_restart(app)
 
     WATCHDOG_SECONDS = 180  # a refresh that takes longer than this is abandoned and started again
 
@@ -259,7 +264,8 @@ class AppsScreen(K9sScreen):
                             ("subscriptionId", "sub"), ("location", "location"), ("prov", "prov"),
                             ("running", "running"), ("latest", "latest"), ("ready", "ready"),
                             ("fqdn", "fqdn"), ("eventStream", "event_stream"), ("image", "image"),
-                            ("envType", "env_type"), ("containerCount", "container_count"))}
+                            ("envType", "env_type"), ("containerCount", "container_count"),
+                            ("deployedBy", "deployed_by"))}
                         app = AppInfo.from_graph(graph_row)
                         app.status = item.get("status", PENDING)
                         app.replicas = item.get("replicas")
@@ -316,6 +322,10 @@ class AppsScreen(K9sScreen):
                 a.status, a.replicas, a.revisions, a.error = old.status, old.replicas, old.revisions, old.error
                 a.stale = old.stale
                 a.cached_deployed = old.cached_deployed
+                a.restart_state, a.restart_revision = old.restart_state, old.restart_revision
+                a.restart_message, a.restart_started_at = old.restart_message, old.restart_started_at
+                a.restart_deadline, a.restart_before = old.restart_deadline, old.restart_before
+                a.restart_before_restarts = old.restart_before_restarts
                 # unchanged in the list -> the revisions read so far still counts; changed -> read again now
                 a.checked_at = old.checked_at if old.fingerprint == a.fingerprint else 0.0
         call(self._set_apps, apps)
@@ -384,7 +394,7 @@ class AppsScreen(K9sScreen):
         self._busy_since = 0.0
         self._drain_updates()
         self.pending = 0
-        self.last_loaded = datetime.now().strftime("%H:%M:%S")
+        self.last_loaded = now_ist().strftime("%H:%M:%S IST")
         if not any(a.stale for a in self.all_apps):
             self._cache_saved_at = 0.0
         # if Azure needed longer than the refresh interval, slow down instead of piling up calls
@@ -426,9 +436,13 @@ class AppsScreen(K9sScreen):
         self.refresh_chrome()
 
     @staticmethod
-    def _cells(a: AppInfo) -> dict:
+    def _cells(a: AppInfo, deployer: str = "-") -> dict:
         deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
-        if a.stale:
+        if a.restart_state:
+            note = a.restart_message or a.restart_state
+            color = {"restarting": "yellow", "restarted": "green", "failed": "red"}.get(a.restart_state, "dim")
+            detail = Text(note, style=color)
+        elif a.stale:
             note = "cached status; refreshing" if not a.revisions else "last known status; Azure was busy"
             detail = Text(note, style="yellow")
         else:
@@ -436,7 +450,7 @@ class AppsScreen(K9sScreen):
         tag = image_tag(a.image, a.name) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
         return {"status": Text(status_label(a.status), style=STYLE.get(a.status, "")), "env": a.env,
                 "name": a.name, "replicas": PENDING if a.replicas is None else str(a.replicas),
-                "image": tag, "deployed": deployed, "detail": detail}
+                "image": tag, "deployed": deployed, "deployer": deployer, "detail": detail}
 
     def _ensure_columns(self) -> bool:
         """Show ENVIRONMENT only when several environments are listed. True when the columns changed."""
@@ -499,8 +513,9 @@ class AppsScreen(K9sScreen):
                 if row_key.value not in visible:
                     table.remove_row(row_key)
                     self._rendered_cells.pop(row_key.value, None)
+        badges = deployment_badges([app.deployed_by for app in visible.values()])
         for app in visible.values():
-            cells = self._cells(app)
+            cells = self._cells(app, badges.get(app.deployed_by, "-"))
             if app.id in table.rows:
                 for key in self._columns:
                     if cells[key] != self._rendered_cells.get(app.id, {}).get(key):
@@ -592,6 +607,10 @@ class AppsScreen(K9sScreen):
         t.append("Deployed    ", style=C_LABEL)
         t.append(deployed_text(app.deployed) if app.deployed else "-")
         t.append(f"  ·  image {clip(short_image(app.image), 60)}", style="dim")
+        if app.deployed_by:
+            t.append("\n")
+            t.append("Deployed by ", style=C_LABEL)
+            t.append(app.deployed_by, style="dim")
         if app.checked_at:
             t.append(f"  ·  checked {int(time.monotonic() - app.checked_at)}s ago", style="dim")
         t.append("\n")
@@ -678,11 +697,90 @@ class AppsScreen(K9sScreen):
     def action_upgrade(self) -> None:
         self.app.upgrade()
 
+    def action_restart(self) -> None:
+        target = self._selected()
+        if not target or not self.app.guard(target.env, "restarting a revision"):
+            return
+        active = target.active
+        if not active:
+            self.app.notify(f"{target.name} has no active revision to restart", severity="warning")
+            return
+        revision = target.primary_revision()
+
+        def confirmed(ok: bool | None) -> None:
+            if ok:
+                self._restart_selected(target, revision)
+        self.app.push_screen(
+            ConfirmScreen(f"Restart active revision {revision}\nin {target.env}?\n\n"
+                          "All its replicas will be recreated."),
+            confirmed)
+
+    @work(thread=True, exit_on_error=False)
+    def _restart_selected(self, target: AppInfo, revision: str) -> None:
+        try:
+            before = self.app.az.replicas(target.id, revision)
+            names = [replica.get("name", "") for replica in before if replica.get("name")]
+            before_restarts = sum(int(container.get("restartCount") or 0)
+                                  for replica in before
+                                  for container in (_p(replica, "containers") or []))
+        except Exception as exc:
+            fail_restart(target, f"restart aborted; could not read current replicas: {exc}")
+            self.app.call_from_thread(self._rebuild)
+            self.app.call_from_thread(self.app.notify, target.restart_message,
+                                      severity="error", timeout=15)
+            return
+        prepare_restart(target, revision, names, before_restarts)
+        self.app.call_from_thread(self._rebuild)
+        try:
+            self.app.az.restart_revision(target.id, revision)
+            target.restart_message = f"restart accepted · waiting for new ready replicas ({revision})"
+            self.app.call_from_thread(self._rebuild)
+            self.app.call_from_thread(self.app.notify, target.restart_message, timeout=8)
+            self.app.call_from_thread(self._watch_restart, target)
+        except Exception as exc:
+            fail_restart(target, f"restart failed: {exc}")
+            self.app.call_from_thread(self._rebuild)
+            self.app.call_from_thread(self.app.notify, target.restart_message,
+                                      severity="error", timeout=15)
+
+    @work(thread=True, exclusive=True, group="restart-watch", exit_on_error=False)
+    def _watch_restart(self, target: AppInfo) -> None:
+        while target.restart_state == "restarting":
+            if expire_restart(target):
+                self.app.call_from_thread(self._rebuild)
+                self.app.call_from_thread(self.app.notify, target.restart_message,
+                                          severity="error", timeout=15)
+                return
+            if self.app.screen is not self:
+                return
+            time.sleep(10)
+            if target.restart_state != "restarting" or self.app.screen is not self:
+                return
+            try:
+                replicas = self.app.az.replicas(target.id, target.restart_revision)
+            except Exception as exc:
+                message = str(exc)
+                if "403" in message or "forbidden" in message.lower() or "authorization" in message.lower():
+                    fail_restart(target, f"restart requested but readiness could not be verified: {message}")
+                    self.app.call_from_thread(self._rebuild)
+                    self.app.call_from_thread(self.app.notify, target.restart_message,
+                                              severity="error", timeout=15)
+                    return
+                target.restart_message = (f"restarting {target.restart_revision} · "
+                                          f"readiness check failed: {message[:100]}")
+                self.app.call_from_thread(self._rebuild)
+                continue
+            completed = observe_restart(target, [({"name": target.restart_revision}, replicas, "")])
+            self.app.call_from_thread(self._rebuild)
+            if completed:
+                self.app.call_from_thread(self.app.notify, target.restart_message, timeout=10)
+                return
+
     def _set_status_message(self, msg: str) -> None:
         self.query_one("#statusbar", Static).update(Text(msg, style="dim"))
 
     def _update_statusbar(self) -> None:
-        scope = [a for a in self.all_apps if not self.env_choice or a.env == self.env_choice]
+        scope = list(self._visible())
         counts: dict[str, int] = {}
         for a in scope:
             counts[a.status] = counts.get(a.status, 0) + 1
@@ -712,18 +810,10 @@ class AppsScreen(K9sScreen):
             info.append(f"checking {self.pending} app(s)…")
         elif self.last_loaded:
             info.append(f"updated {self.last_loaded}")
-        if any(a.stale for a in self.all_apps):
+        if any(a.stale for a in scope):
             info.append("some status is cached or older")
-        if self._cache_saved_at and any(a.stale for a in self.all_apps):
-            age_seconds = max(0, int(time.time() - self._cache_saved_at))
-            info.append(f"saved list {age_seconds // 60}m ago")
-        info.append(f"refresh {self.app.refresh_secs}s")
         if self.sort_column:
             info.append(f"sort {self.sort_column}{' desc' if self.sort_reverse else ' asc'}")
-        subs = len(self.sub_ids or [])
-        info.append(f"{len(self.all_apps)} apps in {subs} subscription{'s' if subs != 1 else ''}")
-        if hasattr(az, "calls"):
-            info.append(f"{az.calls} Azure calls")
         bar.append("  " + " · ".join(info), style="dim")
         self.query_one("#statusbar", Static).update(bar)
         self.app.alert = any(a.status in ("FAILED", "REV-FAIL", "UNHEALTHY", "STOPPED")

@@ -46,7 +46,7 @@ def test_app_list_loads_and_filters():
     run(scenario)
 
 
-def test_detail_screen_shows_replicas_and_all_revisions():
+def test_detail_screen_opens_with_all_revisions():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
@@ -57,10 +57,11 @@ def test_detail_screen_shows_replicas_and_all_revisions():
             assert table.row_count >= 1  # a loading row appears immediately, never blank
             await pilot.pause(2.0)
             assert isinstance(app.screen, AppScreen)
+            assert app.screen.show_all
             assert table.row_count >= 1
             await pilot.press("a")
             await pilot.pause(2.0)
-            assert app.screen.show_all
+            assert not app.screen.show_all
     run(scenario)
 
 
@@ -125,6 +126,25 @@ def test_read_only_environment_blocks_writes():
             await pilot.press("R")  # restart must not open a confirmation dialog
             await pilot.pause(0.5)
             assert isinstance(app.screen, AppScreen)
+    run(scenario)
+
+
+def test_app_list_restart_is_confirmed_and_tracks_mock_revision():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(2.0)
+            screen = app.screen
+            target = screen._selected()
+            revision = target.primary_revision()
+            await pilot.press("R")
+            await pilot.pause(0.2)
+            assert type(app.screen).__name__ == "ConfirmScreen"
+            await pilot.press("y")
+            await pilot.pause(1.0)
+            assert target.restart_state == "restarting"
+            assert app.az.restart_generation[(target.id, revision)] == 1
+            assert "restart accepted" in target.restart_message
     run(scenario)
 
 

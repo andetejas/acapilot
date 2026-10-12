@@ -62,6 +62,62 @@ def image_tag(image: str | None, app_name: str = "") -> str:
     return short
 
 
+def deployment_badges(values: list[str]) -> dict[str, str]:
+    """Create short, collision-aware list labels without exposing full identities in the table."""
+    tokens_by_value: dict[str, list[str]] = {}
+    for value in values:
+        text = (value or "").strip()
+        lower = text.lower()
+        if not text:
+            tokens_by_value[value] = []
+        elif any(term in lower for term in ("managed identity", "managedidentity", "system-assigned")):
+            tokens_by_value[value] = ["MI"]
+        elif any(term in lower for term in ("github actions", "azure pipelines", "pipeline", "build service")):
+            tokens_by_value[value] = ["CI"]
+        else:
+            username = text.split("@", 1)[0]
+            tokens = re.findall(r"[A-Za-z0-9]+", username)
+            if tokens and tokens[0].lower() == "z" and len(tokens) > 1:
+                tokens.pop(0)
+            tokens_by_value[value] = tokens
+
+    bases: dict[str, list[str]] = {}
+    for value, tokens in tokens_by_value.items():
+        if not tokens:
+            base = "-"
+        elif len(tokens) == 1:
+            base = tokens[0][:2].upper()
+        else:
+            base = "".join(token[0] for token in (tokens[0], tokens[-1])).upper()
+        names = bases.setdefault(base, [])
+        if value not in names:
+            names.append(value)
+
+    badges: dict[str, str] = {}
+    for base, names in bases.items():
+        if len(names) == 1 or base in ("-", "CI", "MI"):
+            badges.update((name, base) for name in names)
+            continue
+        used: set[str] = set()
+        for name in sorted(names):
+            tokens = tokens_by_value[name]
+            surname = tokens[-1] if len(tokens) > 1 else (tokens[0] if tokens else "")
+            badge = base
+            for index in range(1, len(surname)):
+                candidate = base + surname[index].upper()
+                if candidate not in used:
+                    badge = candidate
+                    break
+            else:
+                suffix = 2
+                while f"{base}{suffix}" in used:
+                    suffix += 1
+                badge = f"{base}{suffix}"
+            used.add(badge)
+            badges[name] = badge
+    return badges
+
+
 def rev_suffix(revision: str | None, app_name: str) -> str:
     """ms-billing-service--0000123 -> --0000123: the part that differs between an app's revisions."""
     revision = revision or "-"

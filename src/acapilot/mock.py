@@ -14,6 +14,7 @@ class MockAzure:
 
     def __init__(self) -> None:
         self.rows, self.revs, self.scenario = [], {}, {}
+        self.restart_generation = {}
         scenarios = ["up", "up", "idle", "revfail", "up", "unhealthy", "failed", "up"]
         i = 0
         for env in ("rfc-compass-cae-dev", "rfc-compass-cae-qa", "rfc-compass-cae-uat"):
@@ -30,6 +31,7 @@ class MockAzure:
                                   "prov": "Failed" if s == "failed" else "Succeeded", "running": "Running",
                                   "latest": latest, "ready": ready, "fqdn": f"{name}.mock.azurecontainerapps.io",
                                   "eventStream": "mock", "image": self._image(name, i), "containerCount": 1,
+                                  "deployedBy": "alex.lee@example.com" if i % 2 else "GitHub Actions",
                                   "envType": {"dev": "Workload profiles", "qa": "Consumption only",
                                               "uat": "Express"}[env.rsplit("-", 1)[1]]})
                 reps = {"up": 2, "idle": 0, "revfail": 1, "unhealthy": 1, "failed": 0}[s]
@@ -143,7 +145,9 @@ class MockAzure:
         rev = next(r for r in self.revs[app_id] if r["name"] == revision)
         name = app_id.rsplit("/", 1)[1]
         unhealthy = self.scenario.get(app_id) == "unhealthy"
-        return [{"name": f"{revision}-7f9c{k}", "properties": {
+        generation = self.restart_generation.get((app_id, revision), 0)
+        suffix = "7f9c" if generation == 0 else f"r{generation:02d}"
+        return [{"name": f"{revision}-{suffix}{k}", "properties": {
             "runningState": "Running", "createdTime": "2026-09-16T06:00:00Z",
             "containers": [{"name": name, "ready": not unhealthy, "restartCount": 4 if unhealthy else k,
                             "runningState": "Running",
@@ -207,6 +211,8 @@ class MockAzure:
 
     def restart_revision(self, app_id, revision):
         time.sleep(0.2)
+        key = (app_id, revision)
+        self.restart_generation[key] = self.restart_generation.get(key, 0) + 1
 
     def system_stream(self, app, tail=50, on_status=None):
         closed = threading.Event()

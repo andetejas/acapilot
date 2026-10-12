@@ -1,16 +1,19 @@
 """The compact screen: 4-line header, one-line hints, filters, preview, symbols, tags and dates."""
 import asyncio
+import struct
+from pathlib import Path
 
 from textual.widgets import DataTable, Input
 
 from acapilot.azure import AzureError
+from acapilot.branding import LOGO_INNER, LOGO_SUBTITLE, LOGO_TITLE
 from acapilot.config import Config
 from acapilot.constants import APPS_QUERY, APPS_QUERY_BASIC, STYLE, SYMBOL, status_label
 from acapilot.mock import MockAzure
 from acapilot.ui.app import Acapilot
-from acapilot.ui.chrome import render_hints, render_info
+from acapilot.ui.chrome import render_hints, render_info, render_logo
 from acapilot.ui.modals import FilterScreen
-from acapilot.util import deployed_text, image_tag
+from acapilot.util import deployed_text, deployment_badges, image_tag
 
 
 def run(scenario):
@@ -32,6 +35,25 @@ def test_header_and_hints_are_compact():
     assert hints.cell_len <= 40 and hints.plain.endswith("<?> All keys"), "extra hints move to the help screen"
 
 
+def test_branding_logo_and_windows_icon_assets():
+    logo = render_logo(False)
+    assert LOGO_TITLE in logo.plain and LOGO_SUBTITLE in logo.plain
+    assert "☁" in logo.plain and all(len(line) == LOGO_INNER + 4 for line in logo.plain.splitlines())
+
+    icon_path = Path(__file__).parents[1] / "assets" / "acapilot.ico"
+    icon = icon_path.read_bytes()
+    reserved, image_type, count = struct.unpack_from("<HHH", icon)
+    dimensions = [struct.unpack_from("<BB", icon, 6 + 16 * i) for i in range(count)]
+    assert (reserved, image_type) == (0, 1)
+    assert [width or 256 for width, _ in dimensions] == [16, 24, 32, 48, 64, 128, 256]
+    assert all((height or 256) == (width or 256) for width, height in dimensions)
+    for i in range(count):
+        _, _, _, _, _, _, length, offset = struct.unpack_from("<BBBBHHII", icon, 6 + 16 * i)
+        assert icon[offset : offset + 8] == b"\x89PNG\r\n\x1a\n" and length > 8
+        png_width, png_height = struct.unpack_from(">II", icon, offset + 16)
+        assert (png_width, png_height) == (dimensions[i][0] or 256, dimensions[i][1] or 256)
+
+
 def test_status_symbols_tags_and_dates():
     assert status_label("FAILED") == "✖ FAILED" and len(set(SYMBOL.values())) == len(SYMBOL)
     assert STYLE["DEPLOYING"] != STYLE["REV-FAIL"], "no two problem states share a colour"
@@ -39,6 +61,19 @@ def test_status_symbols_tags_and_dates():
     assert image_tag("acr.io/team/shared-base:2", "ms-billing") == "shared-base:2"
     text = deployed_text("2026-09-22T05:44:00Z")
     assert "ago · 22 Sep 11:14" in text, "relative age first, then the IST time"
+    badges = deployment_badges(["alex.lee@example.com", "alex.lee@example.com", "GitHub Actions",
+                               "managed identity"])
+    assert badges["alex.lee@example.com"] == "AL"
+    assert badges["GitHub Actions"] == "CI" and badges["managed identity"] == "MI"
+
+
+def test_hints_fit_wide_and_narrow_footer_widths():
+    hints = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("l", "Logs"), ("d", "Describe"),
+             ("R", "Restart"), ("/", "Search"), ("f", "Filters"))
+    for width in (180, 80, 40):
+        rendered = render_hints(hints, width)
+        assert rendered.cell_len <= width
+        assert rendered.plain.endswith("<?> All keys") if width >= 16 else rendered.plain == "<?>"
 
 
 def test_environment_column_only_when_several_environments():
@@ -47,10 +82,10 @@ def test_environment_column_only_when_several_environments():
         async with app.run_test(size=(180, 40)) as pilot:
             await pilot.pause(2.0)
             screen, table = app.screen, app.screen.query_one("#apps", DataTable)
-            assert "env" in screen._columns and len(table.columns) == 7
+            assert "env" in screen._columns and len(table.columns) == 8
             await pilot.press("3")              # one environment
             await pilot.pause(0.6)
-            assert "env" not in screen._columns and len(table.columns) == 6
+            assert "env" not in screen._columns and len(table.columns) == 7
             assert table.row_count == 6 and statuses(table)
             await pilot.press("0")              # all again
             await pilot.pause(0.6)

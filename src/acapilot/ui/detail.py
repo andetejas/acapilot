@@ -4,7 +4,6 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 
 from rich.text import Text
 from textual import on, work
@@ -16,18 +15,19 @@ from textual.widgets import DataTable, Static
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_SCOPE
 from ..constants import STYLE
 from ..models import AppInfo
-from ..util import _p, age, clip, rev_suffix, short_image
+from ..util import _p, age, clip, now_ist, rev_suffix, short_image
 from .chrome import K9sScreen
 from .describe import DescribeScreen
 from .diagnose import DiagnoseScreen
 from .logs import LogScreen
 from .modals import ConfirmScreen
+from .restart import expire_restart, fail_restart, observe_restart, prepare_restart
 
 
 class AppScreen(K9sScreen):
     AUTO_FOCUS = "#replicas"
     HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
-             ("R", "Restart rev"), ("a", "All revisions"), ("r", "Refresh"), ("esc", "Back"))
+             ("R", "Restart rev"), ("a", "Active only"), ("r", "Refresh"), ("esc", "Back"))
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Back"),
         Binding("l", "logs", "Logs"),
@@ -45,7 +45,7 @@ class AppScreen(K9sScreen):
     def __init__(self, target: AppInfo) -> None:
         super().__init__()
         self.target = target
-        self.show_all = False
+        self.show_all = True
         self.meta: dict[str, tuple[str, str | None, str | None]] = {}
         self._row_values: dict[str, tuple] = {}
         self._load_lock = threading.Lock()
@@ -101,6 +101,9 @@ class AppScreen(K9sScreen):
         t = Text()
         if a.error:
             t.append(f"{a.error}\n", style=C_ALERT)
+        if a.restart_state:
+            color = {"restarting": "yellow", "restarted": "green", "failed": C_ALERT}.get(a.restart_state, "dim")
+            t.append(f"{a.restart_message}\n", style=color)
         if a.latest and a.ready and a.latest != a.ready:
             t.append("newest revision never became ready — press w to see why, or a then l for its logs\n",
                      style=f"bold {C_LABEL}")
@@ -144,9 +147,9 @@ class AppScreen(K9sScreen):
             call(self.app.notify, f"{a.name}: {exc}", severity="error", timeout=15)
             call(self._watch_failed)
             return
-        call(self._note, f"{len(a.active)} active revision(s), reading replicas…", "dim", bool(a.revisions))
         revs = sorted(a.revisions if self.show_all else a.active,
                       key=lambda r: _p(r, "createdTime") or "", reverse=True)
+        call(self._note, f"{len(revs)} revision(s), reading active replicas…")
 
         def replicas_for(rev):
             if not _p(rev, "active"):
@@ -172,6 +175,14 @@ class AppScreen(K9sScreen):
         self._stable_checks = 0
 
     def _poll_live(self) -> None:
+        if expire_restart(self.target):
+            self._watching = False
+            self._render_info()
+        if self.target.restart_state == "restarting":
+            if self.app.screen is self and time.monotonic() >= self._retry_at:
+                self._retry_at = time.monotonic() + 10
+                self._probe_restart()
+            return
         if not self._watching or self.app.screen is not self or time.monotonic() < self._retry_at:
             return
         with self._load_lock:
@@ -181,6 +192,10 @@ class AppScreen(K9sScreen):
 
     def _watch_after_refresh(self) -> None:
         self._poll_delay, self._retry_at = 5.0, 0.0
+        if self.target.restart_state == "restarting":
+            self._watching = not expire_restart(self.target)
+            self._render_info()
+            return
         deploying = self.target.status == "DEPLOYING" or bool(
             self.target.latest and self.target.ready and self.target.latest != self.target.ready)
         if deploying:
@@ -197,8 +212,38 @@ class AppScreen(K9sScreen):
                 self._watching = False
 
     def _watch_failed(self) -> None:
+        if expire_restart(self.target):
+            self._watching = False
+            self._render_info()
+            return
         self._retry_at = time.monotonic() + self._poll_delay
         self._poll_delay = min(self._poll_delay * 2, 60.0)
+
+    @work(thread=True, exclusive=True, group="restart-probe", exit_on_error=False)
+    def _probe_restart(self) -> None:
+        try:
+            replicas = self.app.az.replicas(self.target.id, self.target.restart_revision)
+        except Exception as exc:
+            self.app.call_from_thread(self._restart_probe_error, str(exc))
+            return
+        revision = {"name": self.target.restart_revision}
+        self.app.call_from_thread(self._restart_probe_result, [(revision, replicas, "")])
+
+    def _restart_probe_result(self, results) -> None:
+        completed = observe_restart(self.target, results)
+        self._render_info()
+        if completed:
+            self._watching = False
+            self.load()
+
+    def _restart_probe_error(self, message: str) -> None:
+        if "403" in message or "forbidden" in message.lower() or "authorization" in message.lower():
+            fail_restart(self.target, f"restart requested but readiness could not be verified: {message}")
+            self._watching = False
+        else:
+            self.target.restart_message = (
+                f"restarting {self.target.restart_revision} · readiness check failed: {message[:100]}")
+        self._render_info()
 
     def _fill(self, results) -> None:
         self._render_info()
@@ -217,13 +262,14 @@ class AppScreen(K9sScreen):
             traffic = f"{_p(rev, 'trafficWeight') or 0}%"
             health = _p(rev, "healthState") or "-"
             health_t = Text(health, style="red" if health == "Unhealthy" else "green" if health == "Healthy" else "")
+            created = age(_p(rev, "createdTime"))
             if not replicas:
                 note = Text(err[:60], style="red") if err else Text(
                     "no replicas (scaled to zero)" if active == "yes" else "inactive", style="dim")
                 key = f"{name}|-|-"
                 first_image = next(iter(images.values()), "")
                 rows[key] = (name, active, traffic, health_t, "-", note, short_image(first_image),
-                             str(_p(rev, "runningState") or "-"), "-", "-", age(_p(rev, "createdTime")))
+                             str(_p(rev, "runningState") or "-"), "-", "-", created)
                 new_meta[key] = (name, None, None)
                 continue
             for rep in replicas:
@@ -238,7 +284,7 @@ class AppScreen(K9sScreen):
                         Text(state, style="green" if state == "Running" else "yellow"),
                         Text("✓", style="green") if c.get("ready") else Text("✗", style="red"),
                         Text(str(restarts), style="red" if restarts else ""),
-                        age(_p(rep, "createdTime")))
+                        created)
                     new_meta[key] = (name, rep["name"], c.get("name"))
         if not rows:
             hint = ("no revisions returned — the app may have been deleted, or you lack permission"
@@ -259,6 +305,9 @@ class AppScreen(K9sScreen):
                 table.add_row(*values, key=key)
             self._row_values[key] = values
         self.meta = new_meta
+        if observe_restart(self.target, results):
+            self._watching = False
+        self._render_info()
         if selected and selected in table.rows:
             table.move_cursor(row=table.get_row_index(selected))
         elif table.row_count:
@@ -266,7 +315,7 @@ class AppScreen(K9sScreen):
         self.set_frame("replicas", f"{self.target.name}{' · all revisions' if self.show_all else ''}",
                        table.row_count)
         self.query_one("#frame").border_subtitle = (
-            f"{'all' if self.show_all else 'active'} revisions · updated {datetime.now():%H:%M:%S}")
+            f"{'all' if self.show_all else 'active'} revisions · updated {now_ist():%H:%M:%S IST}")
         self._watch_after_refresh()
 
     def _selected_meta(self, need_replica: bool = True):
@@ -308,9 +357,18 @@ class AppScreen(K9sScreen):
         if not meta:
             return
         rev = meta[0]
+        before = sorted({replica for revision, replica, _ in self.meta.values()
+                         if revision == rev and replica})
+        before_restarts = 0
+        for key, values in self._row_values.items():
+            revision, replica, _container = key.split("|", 2)
+            if revision == rev and replica != "-":
+                before_restarts += int(str(values[9]))
 
         def confirmed(ok: bool | None) -> None:
             if ok:
+                prepare_restart(self.target, rev, before, before_restarts)
+                self._render_info()
                 self._restart(rev)
         self.app.push_screen(
             ConfirmScreen(f"Restart revision {rev}\nin {self.target.env}?\n\nAll its replicas will be recreated."),
@@ -321,11 +379,22 @@ class AppScreen(K9sScreen):
         try:
             self.app.az.restart_revision(self.target.id, rev)
             self.app.call_from_thread(self._begin_restart_watch)
-            self.app.call_from_thread(self.app.notify, f"Restart requested for {rev}")
+            self.app.call_from_thread(self._restart_accepted)
         except Exception as exc:
-            self.app.call_from_thread(self.app.notify, f"Restart failed: {exc}", severity="error", timeout=15)
+            self.app.call_from_thread(self._restart_failed, str(exc))
         time.sleep(3)
         self.app.call_from_thread(self.load)
+
+    def _restart_accepted(self) -> None:
+        self.target.restart_message = (f"restart accepted · waiting for new ready replicas "
+                                       f"({self.target.restart_revision})")
+        self._render_info()
+
+    def _restart_failed(self, message: str) -> None:
+        fail_restart(self.target, f"restart failed: {message}")
+        self._watching = False
+        self._render_info()
+        self.app.notify(self.target.restart_message, severity="error", timeout=15)
 
     def action_why(self) -> None:
         self.app.push_screen(DiagnoseScreen(self.target))

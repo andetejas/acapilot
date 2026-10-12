@@ -211,6 +211,11 @@ class LogScreen(K9sScreen):
         for line in lines:
             if self._stop.is_set():
                 break
+            if self._is_tls_failure(line):
+                self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
+                                "`acapilot export-ca` and configure the printed path as `ca_bundle`.",
+                                style="bold red"))
+                break
             text, level = self.styler.style(line)
             self._emit(text, level, "app", self.styler.stream)
         self._emit(Text("stream ended, the replica may have restarted or scaled in", style="yellow"))
@@ -233,8 +238,18 @@ class LogScreen(K9sScreen):
         for line in lines:
             if self._stop.is_set():
                 break
+            if self._is_tls_failure(line):
+                self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
+                                "`acapilot export-ca` and configure the printed path as `ca_bundle`.",
+                                style="bold red"), source="system")
+                break
             text, level = style_event(line)
             self._emit(text, level, "system", "STS")
+
+    @staticmethod
+    def _is_tls_failure(line: str) -> bool:
+        text = line.lower()
+        return "certificate_verify_failed" in text or "certificate verify failed" in text
 
     def on_unmount(self) -> None:
         self._stop.set()

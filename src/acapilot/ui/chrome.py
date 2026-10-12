@@ -16,8 +16,11 @@ from ..branding import (
     C_OK,
     C_SCOPE,
     C_VALUE,
-    LOGO,
+    LOGO_INNER,
+    LOGO_MARK,
     LOGO_SUBTITLE,
+    LOGO_TITLE,
+    LOGO_WORDMARK,
     logo_box,
 )
 from ..util import clip, now_ist
@@ -107,7 +110,11 @@ def render_hints(hints: tuple[tuple[str, str], ...], width: int = 1000) -> Text:
     """One line of <key> action pairs; pairs that don't fit are left to the help screen, which `?` opens."""
     t = Text()
     tail = Text.assemble(("<?>", f"bold {C_KEY}"), (" All keys", C_ACTION))
-    for key, action in hints:
+    if width < tail.cell_len:
+        return Text("<?>" if width >= 3 else "")
+    for index, (key, action) in enumerate(hints):
+        if index >= 7:
+            break
         pair = Text.assemble((f"<{key}>", f"bold {C_KEY}"), (f" {action}  ", C_ACTION))
         if t.cell_len + pair.cell_len + tail.cell_len > width:
             break
@@ -133,7 +140,7 @@ class AnimatedBranding(Static):
     def _tick(self) -> None:
         self._frame += 1
         if self._frame < 3:
-            title = "☁  A C A P I L O T  ☁" if self._frame > 1 else "A C A P I L O T"
+            title = LOGO_TITLE if self._frame > 1 else "A C A P I L O T"
             self.update(Text(logo_box([title, LOGO_SUBTITLE if self._frame > 1 else "────────►  ◄────────"]),
                              style=f"bold {C_LABEL}"))
         else:
@@ -145,13 +152,33 @@ class AnimatedBranding(Static):
 
 
 def render_logo(alert: bool) -> Text:
-    return Text(LOGO, style=f"bold {C_ALERT if alert else C_LABEL}")
+    border_color = C_ALERT if alert else C_BORDER
+    subtitle_color = C_ALERT if alert else C_LABEL
+    title = Text.assemble((LOGO_MARK, f"bold {C_KEY}"), (f"  {LOGO_WORDMARK}", f"bold {C_VALUE}"))
+    subtitle = Text(LOGO_SUBTITLE, style=f"bold {subtitle_color}")
+    lines = (title, subtitle)
+
+    result = Text("  ╭" + "─" * LOGO_INNER + "╮", style=f"bold {border_color}")
+    for line in lines:
+        padding = max(LOGO_INNER - line.cell_len, 0)
+        left = padding // 2
+        right = padding - left
+        result.append("\n  │", style=f"bold {border_color}")
+        result.append(" " * left)
+        result.append_text(line)
+        result.append(" " * right)
+        result.append("│", style=f"bold {border_color}")
+    result.append("\n  ╰" + "─" * LOGO_INNER + "╯", style=f"bold {border_color}")
+    return result
 
 
-class Crumbs(Static):
-    """k9s-style breadcrumb bar (<apps> <ms-billing-service> <logs>) with an IST clock at the right edge."""
+class Footer(Static):
+    """One compact footer: key hints on the left, breadcrumb and IST clock on the right."""
 
-    _crumbs: list[str] = []
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._crumbs: list[str] = []
+        self._hints: tuple[tuple[str, str], ...] = ()
 
     def on_mount(self) -> None:
         self.set_interval(1.0, self._draw)
@@ -164,17 +191,29 @@ class Crumbs(Static):
         self._crumbs = list(crumbs)
         self._draw()
 
+    def set_hints(self, hints: tuple[tuple[str, str], ...]) -> None:
+        self._hints = hints
+        self._draw()
+
     def _draw(self) -> None:
         if self.screen is not self.app.screen:
             return
-        t = Text()
+        crumbs = Text()
         for i, crumb in enumerate(self._crumbs):
             last = i == len(self._crumbs) - 1
-            t.append(f" <{crumb}> ", style=f"bold black on {C_LABEL if last else C_BORDER}")
-            t.append(" ")
+            crumbs.append(f" <{crumb}> ", style=f"bold black on {C_LABEL if last else C_BORDER}")
+            crumbs.append(" ")
         clock = f"{now_ist():%d %b %Y  %H:%M:%S} IST"
-        gap = self.size.width - t.cell_len - len(clock) - 1
-        t.append(" " * max(gap, 1))
+        width = max(1, self.size.width - 2)
+        crumb_width = min(crumbs.cell_len, max(0, (width - len(clock) - 4) // 2))
+        crumbs.truncate(crumb_width, overflow="ellipsis")
+        hint_width = max(0, width - crumbs.cell_len - len(clock) - 3)
+        hints = render_hints(self._hints, hint_width)
+        t = Text()
+        t.append_text(hints)
+        gap = max(0, width - hints.cell_len - crumbs.cell_len - len(clock))
+        t.append(" " * gap)
+        t.append_text(crumbs)
         t.append(clock, style=f"bold {C_LABEL}")
         self.update(t)
 
@@ -193,9 +232,8 @@ class K9sScreen(Screen):
                 yield AnimatedBranding(render_logo(False), id="hdr-logo")
 
     def footer(self) -> ComposeResult:
-        """Key hints on one line, then the breadcrumb bar with the clock."""
-        yield Static(id="hints")
-        yield Crumbs(id="crumbs-bar")
+        """Key hints, breadcrumbs and the IST clock share one line."""
+        yield Footer(id="hints")
 
     def info_rows(self) -> list[tuple[str, str, str]]:
         return []
@@ -204,8 +242,8 @@ class K9sScreen(Screen):
         try:
             info = self.query_one("#hdr-info", Static)
             info.update(render_info(self.info_rows(), info.size.width or 100))
-            hints = self.query_one("#hints", Static)
-            hints.update(render_hints(self.HINTS, (hints.size.width or 1000) - 2))
+            hints = self.query_one("#hints", Footer)
+            hints.set_hints(self.HINTS)
             self.query_one("#hdr-logo", Static).update(render_logo(self.app.alert))
         except Exception:
             pass
@@ -229,7 +267,7 @@ class K9sScreen(Screen):
 
     def set_crumbs(self, crumbs: list[str]) -> None:
         try:
-            self.query_one(Crumbs).set_crumbs(crumbs)
+            self.query_one(Footer).set_crumbs(crumbs)
         except Exception:
             pass
 

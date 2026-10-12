@@ -11,7 +11,8 @@ from . import config as config_mod
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}")
+    p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}",
+                                epilog="Commands: acapilot doctor · acapilot export-ca")
     p.add_argument("-e", "--env", help="start filtered to environments containing this text")
     p.add_argument("-s", "--subscription", action="append", default=[],
                    help="subscription id or name to include (repeatable, default: all)")
@@ -79,6 +80,9 @@ def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["doctor"]:  # `acapilot doctor` reads better than a flag
         argv = ["--doctor", *argv[1:]]
+    if argv[:1] == ["export-ca"]:
+        _export_ca(argv[1:])
+        return
     args = build_parser().parse_args(argv)
     if args.login or args.logout:
         _run_auth_command("login" if args.login else "logout")
@@ -112,6 +116,20 @@ def main(argv: list[str] | None = None) -> None:
         print(cfg.note)
     if app.return_code:
         sys.exit(app.return_code)
+
+
+def _export_ca(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="acapilot export-ca", description="Export Windows' trusted CA certificates.")
+    parser.add_argument("--output", help="PEM destination (default: ~/.acapilot/ca-bundle.pem)")
+    args = parser.parse_args(argv)
+    from .ca_bundle import export_windows_ca_bundle
+
+    try:
+        path, count = export_windows_ca_bundle(args.output)
+    except OSError as exc:
+        sys.exit(f"Could not export Windows CA certificates: {exc}")
+    print(f"Exported {count} trusted certificates to {path}")
+    print(f"Set ca_bundle = '{path}' in your config, or pass --ca-bundle '{path}'.")
 
 
 def _doctor(args, cfg) -> int:

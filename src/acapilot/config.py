@@ -177,8 +177,8 @@ parallel = 4             # concurrent Azure calls (max 32)
 shell = "sh"
 exec = "auto"            # auto | window | inline
 logs = "auto"            # auto | rest | az
-# Optional PEM file for enterprise proxy/private CA certificates.
-# Prefer REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE when sharing this trust setting.
+# HTTPS uses the operating system's trust store. Set a PEM bundle only when needed.
+# REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE can share the same trust setting with other tools.
 ca_bundle = ""
 read_only = ["*prd*", "*prod*"]
 show_secrets = true

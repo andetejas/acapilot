@@ -23,6 +23,11 @@ from .crash import crash_dir, redact
 PASS, WARN, FAIL, INFO, SKIP = "pass", "warn", "fail", "info", "skip"
 MIN_AZ = (2, 60, 0)
 GRAPH_COUNT = "resources | where type =~ 'microsoft.app/containerapps' | summarize apps = count()"
+GRAPH_LOG_ENDPOINT = """resources
+| where type =~ 'microsoft.app/containerapps'
+| where isnotempty(properties.eventStreamEndpoint)
+| project endpoint = tostring(properties.eventStreamEndpoint)
+| take 1"""
 
 
 @dataclass
@@ -45,10 +50,10 @@ def _quiet() -> dict:
 class Doctor:
     """Runs the checks. Everything external is injectable, so the checks can be tested without Azure."""
 
-    def __init__(self, cfg: config_mod.Config, config_path: str | None = None, *, which=shutil.which,
+    def __init__(self, cfg: config_mod.Config, config_path: str | None = None, *, which=None,
                  run=subprocess.run, make_client: Callable | None = None, env=None, system: str | None = None):
         self.cfg, self.config_path = cfg, config_path
-        self.which, self.run_process = which, run
+        self.which, self.run_process = (which or shutil.which), run
         self.make_client = make_client
         self.env = os.environ if env is None else env
         self.system = system or platform.system()
@@ -64,7 +69,7 @@ class Doctor:
 
     def checks(self) -> Iterator[Check]:
         for name in ("acapilot", "config", "certificates", "az_cli", "sign_in", "azure_access", "container_apps",
-                     "chocolatey", "update_source", "terminal", "crash_logs"):
+                     "log_host", "chocolatey", "update_source", "terminal", "crash_logs"):
             try:
                 result = getattr(self, f"check_{name}")()
             except Exception as exc:  # a check must never stop the others
@@ -155,8 +160,9 @@ class Doctor:
         except Exception as exc:
             text = redact(str(exc))
             if "certificate" in text.lower() or "ssl" in text.lower():
-                fix = ("Your network inspects HTTPS. Ask IT for the company CA certificate (PEM) and set "
-                       "ca_bundle in the config file.")
+                fix = ("Check that this device trusts its corporate proxy CA. Ask IT to deploy it to the system "
+                       "trusted root store (Windows: the Windows trusted root store); if that is not possible, "
+                       "configure its approved PEM file with ca_bundle.")
             elif "sign-in" in text.lower() or "az login" in text.lower():
                 fix = "Run  acapilot --login"
             else:
@@ -186,6 +192,29 @@ class Doctor:
             return Check("Container apps", WARN, "no container apps visible",
                          "Check you have Reader on the resource groups that hold the apps.")
         return Check("Container apps", PASS, f"{count} container app{'s' if count != 1 else ''} visible")
+
+    def check_log_host(self) -> Check | None:
+        if not self.client or not self.subscriptions:
+            return None
+        ids = [s["subscriptionId"] for s in self.subscriptions if s.get("subscriptionId")]
+        rows = self.client.graph(GRAPH_LOG_ENDPOINT, ids)
+        endpoint = (rows[0] if rows else {}).get("endpoint")
+        if not endpoint:
+            return Check("ACA log host", INFO, "no event-stream endpoint was returned for the visible apps")
+        probe = getattr(self.client, "probe_https", None)
+        if not probe:
+            return Check("ACA log host", INFO, "TLS probe is unavailable for this Azure client")
+        try:
+            probe(endpoint)
+        except Exception as exc:
+            text = redact(str(exc))
+            if "certificate" in text.lower() or "ssl" in text.lower():
+                return Check("ACA log host", FAIL, f"verified TLS handshake failed: {text[:180]}",
+                             "On Windows, run `acapilot export-ca`, set the printed PEM path as `ca_bundle` "
+                             "in your config, then run `acapilot doctor` again. Certificate checks stay enabled.")
+            return Check("ACA log host", WARN, f"TLS probe failed: {text[:180]}",
+                         "Check VPN/proxy connectivity, then retry `acapilot doctor`.")
+        return Check("ACA log host", PASS, "verified TLS handshake succeeded")
 
     def check_chocolatey(self) -> Check | None:
         if self.system != "Windows":

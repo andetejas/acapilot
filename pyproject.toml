@@ -20,6 +20,7 @@ classifiers = [
 dependencies = [
   "textual>=1.0",
   "requests>=2.31",
+  "truststore>=0.10.4",
   "azure-identity>=1.15",
   "rich>=13.0",
   "tomli>=2.0; python_version < '3.11'",

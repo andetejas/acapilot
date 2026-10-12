@@ -1,5 +1,9 @@
 # acapilot
 
+<p align="center">
+  <img src="assets/acapilot.svg" width="112" alt="ACAPILOT cloud and container mark">
+</p>
+
 **A fast, keyboard-driven terminal UI for Azure Container Apps.** See every app across your subscriptions and
 environments at a glance, find out *why* an app is failing, stream its logs, inspect its configuration and open a
 shell in a container — without clicking through the Azure portal.
@@ -22,6 +26,7 @@ If you know [k9s](https://k9scli.io) for Kubernetes, acapilot is the same idea f
 - [Configuration](#configuration)
 - [Updating](#updating)
 - [Versioning and releases](#versioning-and-releases)
+- [Daily maintenance](#daily-maintenance)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
 - [Permissions and safety](#permissions-and-safety)
@@ -151,18 +156,19 @@ badge appears in the status bar and the list keeps its last known data until you
 ### acapilot doctor
 
 `acapilot doctor` checks everything acapilot depends on, one line each, and says how to fix what is wrong:
-the config file (unknown settings, wrong types), proxy and company CA certificate, Azure CLI version and the
+the config file (unknown settings, wrong types), proxy and OS certificate trust, Azure CLI version and the
 `containerapp` extension, sign-in, access to Azure and the subscription filter, how many container apps you can
-see, Chocolatey and the update folder (and whether a newer version is waiting there), the terminal, and any
-crash logs. It only reads, never changes anything, and exits with code 1 when something must be fixed. It is the
+see, the ACA log-host TLS handshake, Chocolatey and the update folder (and whether a newer version is waiting there),
+the terminal, and any crash logs. It only reads, never changes anything, and exits with code 1 when something must
+be fixed. It is the
 first thing to run when acapilot does not work for a teammate.
 
 ```text
 ✔ PASS  Azure CLI                2.64.0 at C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd
 ✔ PASS  Azure sign-in            you@company.com · default subscription RFC-COMMON-NPRD-02
 ✖ FAIL  Azure access             Network error: SSLError certificate verify failed
-                                 → Your network inspects HTTPS. Ask IT for the company CA certificate (PEM) and
-                                   set ca_bundle in the config file.
+                                 → Check that the AVD trusts its corporate proxy CA. Ask IT to deploy it to
+                                   the Windows trusted root store, or run `acapilot export-ca` and configure its PEM with ca_bundle.
 ```
 
 ### When something goes wrong
@@ -266,7 +272,10 @@ differences are shown; `a` shows every item, `s` swaps the sides and `y` copies 
 
 ### App details and logs
 
-In app details: `w` diagnose, `a` show inactive revisions, `R` restart a revision (asks first), `Esc` back.
+In the app list, `R` restarts the selected app's active revision after confirmation. In app details, `R` restarts
+the selected revision after confirmation. Both screens show persistent progress and retain the result; acapilot
+confirms success only after it sees the expected number of new ready replicas, with a 3-minute timeout.
+Read-only environments still block restarts.
 
 | Log key | Action |
 |---|---|
@@ -348,7 +357,7 @@ parallel = 4                             # concurrent Azure calls (maximum 32)
 read_only = ["*prd*", "*prod*"]           # environments where restarts, shells and secrets are blocked
 check_updates = true                     # look for a new version at startup
 update_source = 'C:\packages\acapilot'   # single quotes keep the backslashes
-ca_bundle = 'C:\certs\company-ca.pem'    # corporate proxy / private CA certificates
+ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate store is used by default
 ```
 
 Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`.
@@ -371,12 +380,23 @@ acapilot [options]
       --debug [PATH]          Write Azure call diagnostics
       --mock                  Offline sample data
       --doctor                Check the setup and exit (same as: acapilot doctor)
+      export-ca [--output]    Export Windows' trusted CAs to a PEM file
       --login / --logout      Manage the Azure CLI session and exit
       --version               Print the version
 ```
 
-**Corporate proxy or private CA:** never disable certificate checks. Point acapilot at your CA bundle with
-`--ca-bundle`, `ca_bundle` or the `ACAPILOT_CA_BUNDLE` environment variable (`REQUESTS_CA_BUNDLE` also works).
+**Certificate trust:** acapilot verifies HTTPS using the operating system's trusted certificate store by default.
+On Windows this includes certificates deployed by AVD or company device policy. If the approved proxy CA is not
+available to the app or Azure CLI, run `acapilot export-ca`, set the printed PEM path as `ca_bundle`, and run
+`acapilot doctor` again. The configured bundle is passed to acapilot's `az` log fallback as well. You can also
+point acapilot at an IT-provided PEM with `--ca-bundle`, `ca_bundle` or `ACAPILOT_CA_BUNDLE`
+(`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification.
+
+**Deployment attribution:** the optional `BY` column reads the app's `deployedBy` resource tag. It displays compact
+initials in the list and the full tag value only in the selected app preview; recognized pipeline tags display
+`CI`, and managed-identity tags display `MI`. Azure does not infer the human who triggered a CI deployment: the
+deployment pipeline must set the tag (for example, from its initiating user's email) if that is the desired
+attribution. Untagged apps show `-`.
 
 ## Updating
 
@@ -437,6 +457,13 @@ the **Unreleased** notes in [CHANGELOG.md](CHANGELOG.md) under it, commits, tags
 workflow, which builds and tests the Windows executable, packages it, installs it with Chocolatey on a clean Windows
 runner, and only then publishes the release.
 
+## Daily maintenance
+
+GitHub Dependabot checks Python dependencies and GitHub Actions every day at 09:00 IST. Compatible Python
+minor/patch updates are grouped into reviewable pull requests; major updates remain separate. The CI workflow also
+runs the supported Python and operating-system test matrix daily against `main`, in addition to running on pushes
+and pull requests. Updates are not auto-merged: review the Dependabot pull request and passing CI before merging.
+
 ## Contributing
 
 ```bash
@@ -471,7 +498,7 @@ credentials ever go into the repository — use GitHub secrets.
 | "Not signed in", "sign-in expired" or empty list | Press `L` or run `acapilot --login`, then check `az account list` shows the subscription |
 | acapilot closed with "unexpected error" | Attach the crash log it names (in `~\.acapilot\crash\`) to an issue |
 | "Azure is throttling requests" | Real HTTP 429 from Azure. acapilot slows down on its own; raise `status_refresh` or lower `parallel` if it persists |
-| Logs fail with a certificate error | Set `ca_bundle` to your company CA file; acapilot also falls back to `az containerapp logs show` |
+| Logs fail with a certificate error | Check that the AVD trusts its corporate proxy CA, then run `acapilot --doctor`. If it is not deployed to the OS trust store, ask IT to install it or configure an approved PEM file with `ca_bundle`; certificate checks stay enabled. |
 | `U` says no package was found | Check `update_source` points at the folder with the new `.nupkg`; `U` tells you which source it checked |
 | `U` does nothing on a 0.9.x build | Run `install.ps1` from the 0.1.0 zip once (see [Updating](#updating)) |
 | Something else | Run `acapilot --debug` and attach the log to an [issue](https://github.com/andetejas/acapilot/issues) — it has no secrets, but check before posting |

@@ -1,6 +1,7 @@
 """Azure client behaviour: retries, errors, identity, status parsing."""
 import base64
 import json
+import ssl
 import threading
 
 import pytest
@@ -86,6 +87,30 @@ def test_error_text_uses_azure_message():
 def test_ca_bundle_is_applied_to_http_session():
     az = AzureClient("C:/certs/company.pem")
     assert az._http.verify.endswith("company.pem")
+
+
+def test_configured_ca_bundle_is_passed_to_az_processes(monkeypatch):
+    from types import SimpleNamespace
+
+    from acapilot.models import AppInfo
+
+    az = AzureClient.__new__(AzureClient)
+    az.ca_bundle = "C:/certs/company.pem"
+    seen = {}
+    monkeypatch.setattr("acapilot.azure.shutil.which", lambda _name: "az")
+    monkeypatch.setattr("acapilot.azure.subprocess.run", lambda _cmd, **kwargs: (
+        seen.update(kwargs) or SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
+    ))
+    app = AppInfo("id", "app", "dev", "rg", "sub", "loc", "", "", "", "", "", "")
+    az._az_recent(app, "system", "", "", "", 10, 10)
+    assert seen["env"]["REQUESTS_CA_BUNDLE"] == "C:/certs/company.pem"
+
+
+def test_system_trust_adapter_is_used_for_https_by_default():
+    az = AzureClient()
+    adapter = az._http.get_adapter("https://management.azure.com/")
+    assert isinstance(adapter, requests.adapters.HTTPAdapter)
+    assert adapter._ssl_context.verify_mode == ssl.CERT_REQUIRED
 
 
 def test_identity_reads_the_token_claims():

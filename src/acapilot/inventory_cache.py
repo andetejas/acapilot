@@ -11,7 +11,7 @@ SCHEMA = 1
 MAX_BYTES = 20_000_000
 MAX_AGE = 30 * 24 * 60 * 60
 FIELDS = ("id", "name", "env", "rg", "sub", "location", "prov", "running", "latest", "ready", "fqdn",
-          "event_stream", "image", "env_type", "container_count")
+          "event_stream", "image", "env_type", "container_count", "deployed_by")
 
 
 def _path() -> str:

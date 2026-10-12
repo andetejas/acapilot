@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import ssl
 import subprocess
 import threading
 import time
@@ -14,6 +15,8 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import requests
+import truststore
+from requests.adapters import HTTPAdapter
 
 from .constants import API, APPS_QUERY, ARM  # noqa: F401
 from .debug import log_call
@@ -23,6 +26,22 @@ from .util import _p
 
 class AzureError(Exception):
     pass
+
+
+class _SystemTrustAdapter(HTTPAdapter):
+    """Use OS-managed roots (including enterprise AVD roots) for HTTPS requests."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self._ssl_context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().__init__(*args, **kwargs)
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs) -> None:
+        pool_kwargs["ssl_context"] = self._ssl_context
+        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        proxy_kwargs["ssl_context"] = self._ssl_context
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
 
 
 class AdaptiveGate:
@@ -174,7 +193,9 @@ class AzureClient:
         self._request_gate = AdaptiveGate(max_concurrency)
         self._cooldown_lock = threading.Lock()
         self._throttle_until = 0.0
+        self.ca_bundle = ca_bundle
         self._http = requests.Session()
+        self._http.mount("https://", _SystemTrustAdapter())
         if ca_bundle:
             self._http.verify = ca_bundle
         self.calls = 0        # for the header, so you can see how hard we hit ARM
@@ -438,7 +459,7 @@ class AzureClient:
                         if "TLS certificate verification failed" not in str(exc):
                             status(f"{label} failed: {exc}")
                 if any("TLS certificate verification failed" in error for error in errors):
-                    status("REST log endpoints rejected by local TLS trust; using az CLI fallback…")
+                    status("REST TLS trust failed; az fallback also needs a trusted CA bundle (see acapilot doctor)")
             except AzureError as exc:
                 errors.append(f"auth token: {exc}")
                 status(f"could not get log stream token: {exc}")
@@ -449,6 +470,9 @@ class AzureClient:
                 return lines, close, "az CLI"
             except AzureError as exc:
                 errors.append(f"az CLI: {exc}")
+        if any("certificate" in error.lower() or "ssl" in error.lower() for error in errors):
+            raise AzureError("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
+                             "`acapilot export-ca` and configure its PEM path as `ca_bundle`.")
         raise AzureError(" | ".join(errors) or "no log source available")
 
     def system_stream(self, app: AppInfo, tail: int = 50, on_status=None):
@@ -476,6 +500,9 @@ class AzureClient:
                 return lines, close, "az CLI (system)"
             except AzureError as exc:
                 errors.append(f"az CLI: {exc}")
+        if any("certificate" in error.lower() or "ssl" in error.lower() for error in errors):
+            raise AzureError("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
+                             "`acapilot export-ca` and configure its PEM path as `ca_bundle`.")
         raise AzureError(" | ".join(errors) or "no system event source available")
 
     # ---- one-off reads (no follow) for the diagnosis screen ----------------------------
@@ -582,8 +609,7 @@ class AzureClient:
         if url and "/subscriptions/" in url:
             yield "system events", url
 
-    @staticmethod
-    def _az_recent(app: AppInfo, kind: str, revision: str, replica: str, container: str, tail: int,
+    def _az_recent(self, app: AppInfo, kind: str, revision: str, replica: str, container: str, tail: int,
                    max_lines: int) -> list[str]:
         az = shutil.which("az")
         if not az:
@@ -597,7 +623,7 @@ class AzureClient:
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    timeout=60, stdin=subprocess.DEVNULL, **kwargs)
+                                    timeout=60, stdin=subprocess.DEVNULL, env=self._az_environment(), **kwargs)
         except (OSError, subprocess.SubprocessError) as exc:
             raise AzureError(f"could not run az: {exc}") from exc
         if result.returncode:
@@ -661,8 +687,20 @@ class AzureClient:
                 resp.close()
         return lines(), resp.close
 
-    @staticmethod
-    def _az_stream(app: AppInfo, revision: str, replica: str, container: str, tail: int, kind: str = "console"):
+    def _az_environment(self) -> dict[str, str]:
+        env = os.environ.copy()
+        bundle = getattr(self, "ca_bundle", None) or env.get("ACAPILOT_CA_BUNDLE") or env.get("REQUESTS_CA_BUNDLE")
+        if bundle:
+            env["REQUESTS_CA_BUNDLE"] = bundle
+        return env
+
+    def probe_https(self, url: str) -> None:
+        """Complete a verified TLS handshake; any HTTP status is sufficient for this diagnostic."""
+        response = self._http.get(url, timeout=(5, 10), stream=True)
+        response.close()
+
+    def _az_stream(self, app: AppInfo, revision: str, replica: str, container: str, tail: int,
+                   kind: str = "console"):
         az = shutil.which("az")
         if not az:
             raise AzureError("az CLI not found on PATH")
@@ -678,7 +716,8 @@ class AzureClient:
             kwargs["start_new_session"] = True
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONUNBUFFERED="1"),
+                                    stdin=subprocess.DEVNULL,
+                                    env=dict(self._az_environment(), PYTHONUNBUFFERED="1"),
                                     **kwargs)
         except OSError as exc:
             raise AzureError(f"could not start az: {exc}") from exc

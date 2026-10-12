@@ -44,7 +44,8 @@ _APP_COLUMNS = """
     fqdn = tostring(properties.configuration.ingress.fqdn),
     eventStream = tostring(properties.eventStreamEndpoint),
     image = tostring(properties.template.containers[0].image),
-    containerCount = array_length(properties.template.containers)
+    containerCount = array_length(properties.template.containers),
+    deployedBy = tostring(tags.deployedBy)
 """
 
 APPS_QUERY = """
