@@ -17,7 +17,8 @@ class HelpScreen(ModalScreen):
 
     SECTIONS = (
         ("Apps list", (("enter", "open app"), ("w", "why is it failing? (diagnosis)"),
-                       ("c", "compare with the same app in another environment"), ("d", "describe"),
+                       ("c", "compare with the same app in another environment"),
+                       ("m", "metrics (1h/6h/24h) and who changed the app"), ("d", "describe"),
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
                        ("/", "search by app, environment, status, image or region"),
@@ -39,6 +40,7 @@ class HelpScreen(ModalScreen):
                         ("a", "show inactive revisions too"), ("r", "refresh"), ("esc", "back"))),
         ("Why failing?", (("l", "logs of the container behind the top finding"),
                           ("y", "copy the report for a ticket or chat"), ("r", "check again"), ("esc", "back"))),
+        ("Metrics", (("1 / 2 / 3", "last hour / 6 hours / 24 hours"), ("r", "read again"), ("esc", "back"))),
         ("Compare", (("a", "show every item / only differences"), ("s", "swap sides"),
                      ("y", "copy the differences for a ticket or chat"), ("r", "read both apps again"),
                      ("esc", "back"))),

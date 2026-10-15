@@ -6,6 +6,14 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Metrics and changes (`m`):** CPU, memory, requests, latency, replicas and restarts from Azure Monitor as text
+  charts for the last hour, 6 hours or 24 hours (`1` `2` `3`), plus the app's changes from the Azure activity log
+  for 90 days: who updated, restarted, started or stopped it, when, and whether it worked.
+- The preview adds a **Last hour** line with small charts once the cursor rests on an app for a moment.
+- **BY fills in without a tag:** apps without a `deployedBy` tag get the newest successful update's caller from the
+  activity log, one app every few seconds; pipelines show `CI`, managed identities `MI`.
+- Metrics and changes are read only for the selected app, reused for a minute, and skipped while Azure throttles.
+
 ## 0.1.6
 
 - **Demo data is neutral:** `--mock` uses made-up names (`demo-aca-dev`, `billing-api`, …) instead of real

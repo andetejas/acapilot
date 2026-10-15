@@ -32,6 +32,7 @@ class AppInfo:
     stale: bool = False       # the last read failed (for example throttled), so the status shown is older
     cached_deployed: str = "" # deployment timestamp from the inventory cache; revisions are never cached
     deployed_by: str = ""     # optional attribution supplied by a deployedBy resource tag
+    deployed_by_source: str = ""  # "" for the tag (or cache), "activity log" when read from Azure's activity log
     restart_state: str = ""
     restart_revision: str = ""
     restart_message: str = ""

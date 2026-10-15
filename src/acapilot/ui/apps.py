@@ -14,7 +14,7 @@ from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Input, Static
 
 from .. import __version__ as VERSION
-from .. import inventory_cache
+from .. import insights, inventory_cache
 from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilient
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
@@ -26,6 +26,7 @@ from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
+from .insights import InsightsScreen
 from .modals import ConfirmScreen, ContextScreen, FilterScreen, HelpScreen
 from .restart import expire_restart, fail_restart, observe_restart, prepare_restart
 
@@ -38,8 +39,8 @@ PROBLEMS = "problems"
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("l", "Logs"), ("d", "Describe"), ("R", "Restart"),
-             ("/", "Search"),
+    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("m", "Metrics"), ("l", "Logs"), ("d", "Describe"),
+             ("R", "Restart"), ("/", "Search"),
              ("f", "Filters"), ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"),
              ("U", "Upgrade"), ("q", "Quit"))
     BINDINGS = [
@@ -48,6 +49,7 @@ class AppsScreen(K9sScreen):
         Binding("R", "restart", "Restart"),
         Binding("w", "why", "Why failing?"),
         Binding("c", "compare", "Compare envs"),
+        Binding("m", "metrics", "Metrics & changes"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("slash", "filter", "Search"),
@@ -99,6 +101,8 @@ class AppsScreen(K9sScreen):
         self._cache_saved_at = 0.0
         self._cache_dirty = False
         self._rendered_cells: dict[str, dict] = {}
+        self._insights: dict[str, tuple[float, dict]] = {}   # app id -> (when read, metrics), preview only
+        self._deployer_tried: set[str] = set()
         self.failed_subs: dict[str, str] = {}   # subscription id -> why it could not be listed this time
         self._busy_since = 0.0                  # when the running refresh started (0 when idle), for the watchdog
         self._generation = 0                    # bumped by the watchdog so a stuck refresh cannot apply old results
@@ -133,6 +137,7 @@ class AppsScreen(K9sScreen):
         self.load()
         self.set_interval(2.0, self._tick)   # checks the (adaptive) refresh interval, see _loaded
         self.set_interval(0.4, self._flush)
+        self.set_interval(self.DEPLOYER_EVERY, self._fill_deployers)
 
     def on_screen_resume(self) -> None:
         self.refresh_chrome()
@@ -322,6 +327,8 @@ class AppsScreen(K9sScreen):
                 a.status, a.replicas, a.revisions, a.error = old.status, old.replicas, old.revisions, old.error
                 a.stale = old.stale
                 a.cached_deployed = old.cached_deployed
+                if not a.deployed_by and old.deployed_by:   # no tag: keep what the activity log or cache said
+                    a.deployed_by, a.deployed_by_source = old.deployed_by, old.deployed_by_source
                 a.restart_state, a.restart_revision = old.restart_state, old.restart_revision
                 a.restart_message, a.restart_started_at = old.restart_message, old.restart_started_at
                 a.restart_deadline, a.restart_before = old.restart_deadline, old.restart_before
@@ -606,11 +613,11 @@ class AppsScreen(K9sScreen):
         t.append("\n")
         t.append("Deployed    ", style=C_LABEL)
         t.append(deployed_text(app.deployed) if app.deployed else "-")
-        t.append(f"  ·  image {clip(short_image(app.image), 60)}", style="dim")
         if app.deployed_by:
-            t.append("\n")
-            t.append("Deployed by ", style=C_LABEL)
-            t.append(app.deployed_by, style="dim")
+            t.append(f" by {clip(app.deployed_by, 48)}")
+            if app.deployed_by_source:
+                t.append(f" ({app.deployed_by_source})", style="dim")
+        t.append(f"  ·  image {clip(short_image(app.image), 60)}", style="dim")
         if app.checked_at:
             t.append(f"  ·  checked {int(time.monotonic() - app.checked_at)}s ago", style="dim")
         t.append("\n")
@@ -629,11 +636,92 @@ class AppsScreen(K9sScreen):
                     t.append(f" — {clip(detail, room)}", style="dim")
             else:
                 t.append(f"status {app.status}", style=STYLE.get(app.status, ""))
+        cached = self._insights.get(app.id)
+        if cached and cached[1]:
+            t.append("\n")
+            t.append("Last hour   ", style=C_LABEL)
+            for i, (label, chart, value) in enumerate(insights.summary_line(cached[1])):
+                t.append(("  ·  " if i else "") + f"{label} ", style="dim")
+                t.append(chart, style=C_OK)
+                t.append(f" {value}")
+            t.append("   <m> more", style=f"bold {C_KEY}")
         box.update(t)
 
     @on(DataTable.RowHighlighted, "#apps")
     def _highlighted(self, event: DataTable.RowHighlighted) -> None:
         self._update_preview()
+        self._schedule_insights()
+
+    # ---- metrics for the preview, and who deployed (activity log) --------------------------------------------
+    INSIGHTS_DELAY = 1.2     # seconds the cursor must rest on an app before its metrics are read
+    INSIGHTS_MAX_AGE = 60    # seconds a preview's metrics are reused
+    DEPLOYER_EVERY = 4.0     # one activity-log read every few seconds for apps without a deployedBy tag
+
+    def _schedule_insights(self) -> None:
+        timer = getattr(self, "_insights_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._insights_timer = self.set_timer(self.INSIGHTS_DELAY, self._insights_for_selected)
+
+    def _insights_for_selected(self) -> None:
+        app = self._selected()
+        if app is None or not self.show_preview or self.app.screen is not self or self.app.auth_expired:
+            return
+        cached = self._insights.get(app.id)
+        if cached and time.monotonic() - cached[0] < self.INSIGHTS_MAX_AGE:
+            return
+        self.fetch_insights(app)
+
+    @work(thread=True, exclusive=True, group="insights", exit_on_error=False)
+    def fetch_insights(self, app: AppInfo) -> None:
+        throttled = getattr(self.app.az, "throttled_recently", lambda *a: False)
+        if throttled(60):
+            return  # metrics are a nice-to-have: never add load while Azure is throttling
+        try:
+            series = insights.parse_metrics(self.app.az.metrics(app.id, "1h"))
+        except Exception:
+            series = {}
+        self.app.call_from_thread(self._insights_ready, app.id, series)
+
+    def _insights_ready(self, app_id: str, series: dict) -> None:
+        self._insights[app_id] = (time.monotonic(), series)
+        if app_id == self._selected_id():
+            self._update_preview()
+
+    def _fill_deployers(self) -> None:
+        """BY for apps without a deployedBy tag: read the activity log of one visible app at a time."""
+        if self.app.screen is not self or self.app.auth_expired or self.pending:
+            return
+        throttled = getattr(self.app.az, "throttled_recently", lambda *a: False)
+        if throttled(120):
+            return
+        app = next((a for a in self._visible() if not a.deployed_by and a.id not in self._deployer_tried), None)
+        if app is not None:
+            self._deployer_tried.add(app.id)
+            self.fetch_deployer(app)
+
+    @work(thread=True, group="deployers", exit_on_error=False)
+    def fetch_deployer(self, app: AppInfo) -> None:
+        try:
+            who = insights.last_deployer(insights.parse_activity(self.app.az.activity(app.id)))
+        except Exception:
+            return  # no access to the activity log, or Azure busy: BY stays "-"
+        if who:
+            self.app.call_from_thread(self._deployer_found, app.id, who)
+
+    def _deployer_found(self, app_id: str, who: str) -> None:
+        app = self.by_id.get(app_id)
+        if app is None or app.deployed_by:
+            return
+        app.deployed_by, app.deployed_by_source = who, "activity log"
+        self._cache_dirty = True
+        self._dirty = True   # redraw the BY column at the next flush
+        if app_id == self._selected_id():
+            self._update_preview()
+
+    def action_metrics(self) -> None:
+        if app := self._selected():
+            self.app.push_screen(InsightsScreen(app))
 
     def action_toggle_preview(self) -> None:
         self.show_preview = not self.show_preview

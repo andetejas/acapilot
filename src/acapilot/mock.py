@@ -225,6 +225,54 @@ class MockAzure:
             out[(rev, rep, cname)] = lines[-tail:]
         return out, {}
 
+    def metrics(self, app_id, window="1h"):
+        """Plausible metrics: a daily-ish wave, a spike for apps with a problem, restarts for crashing apps."""
+        import math
+        from datetime import timedelta
+
+        from .insights import METRICS
+        time.sleep(0.05)
+        scenario = self.scenario.get(app_id, "up")
+        points = {"1h": 60, "6h": 72, "24h": 96}.get(window, 60)
+        step = {"1h": 1, "6h": 5, "24h": 15}.get(window, 1)
+        end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        seed = sum(map(ord, app_id)) % 17
+        value = []
+        for _key, metric, aggregation, _label, _kind in METRICS:
+            data = []
+            for i in range(points):
+                wave = 1 + 0.5 * math.sin((i + seed) / 7)
+                spike = 3 if scenario in ("unhealthy", "failed") and i > points * 0.8 else 1
+                v = {"UsageNanoCores": 120e6 * wave * spike, "WorkingSetBytes": 380 * 2**20 * (1 + i / points / 3),
+                     "Requests": 0 if scenario == "idle" else 40 * wave, "ResponseTime": 80 * wave * spike,
+                     "Replicas": 0 if scenario == "idle" else 1 + (i > points / 2),
+                     "RestartCount": (4 if scenario == "unhealthy" else 0) * i // points}[metric]
+                stamp = end - timedelta(minutes=step * (points - 1 - i))
+                data.append({"timeStamp": f"{stamp:%Y-%m-%dT%H:%M:%SZ}", aggregation: v})
+            value.append({"name": {"value": metric}, "timeseries": [{"data": data}]})
+        return {"value": value}
+
+    def activity(self, app_id, days=89, max_pages=3):
+        """A pipeline deployment, a manual restart and a person's config change."""
+        time.sleep(0.05)
+        name = app_id.rsplit("/", 1)[1]
+
+        def event(op, caller, status, when, correlation, claims=None):
+            return {"operationName": {"value": op}, "status": {"value": status}, "caller": caller,
+                    "eventTimestamp": when, "correlationId": correlation, "claims": claims or {},
+                    "resourceId": app_id}
+        sp = "1a2b3c4d-0000-4000-8000-00000000abcd"
+        return [
+            event("Microsoft.App/containerApps/revisions/restart/action", "sam.rivera@example.com", "Succeeded",
+                  "2026-09-21T06:40:00Z", f"{name}-3"),
+            event("Microsoft.App/containerApps/write", sp, "Succeeded", "2026-09-15T08:00:05Z", f"{name}-2",
+                  {"idtyp": "app"}),
+            event("Microsoft.App/containerApps/write", sp, "Started", "2026-09-15T08:00:00Z", f"{name}-2",
+                  {"idtyp": "app"}),
+            event("Microsoft.App/containerApps/write", "alex.lee@example.com", "Succeeded", "2026-09-10T07:59:00Z",
+                  f"{name}-1"),
+        ]
+
     def restart_revision(self, app_id, revision):
         time.sleep(0.2)
         key = (app_id, revision)

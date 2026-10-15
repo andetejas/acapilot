@@ -694,6 +694,32 @@ class AzureClient:
             env["REQUESTS_CA_BUNDLE"] = bundle
         return env
 
+    # ---- metrics and activity log for one app (fetched only for the selected app) ------------------------
+    METRICS_API = "2023-10-01"
+
+    def metrics(self, app_id: str, window: str = "1h") -> dict:
+        """Azure Monitor metrics of one app for 1h, 6h or 24h: one call for all six metrics (raw JSON)."""
+        from .insights import METRIC_NAMES, WINDOWS
+        timespan, interval = WINDOWS.get(window, WINDOWS["1h"])
+        return self._call("GET", f"{ARM}{app_id}/providers/Microsoft.Insights/metrics", params={
+            "api-version": self.METRICS_API, "metricnames": METRIC_NAMES, "timespan": timespan,
+            "interval": interval, "aggregation": "Average,Total,Maximum"}).json()
+
+    def activity(self, app_id: str, days: int = 89, max_pages: int = 3) -> list[dict]:
+        """Activity-log events of one app, newest first: who changed, restarted or deployed it (raw JSON)."""
+        from .insights import activity_filter
+        sub = app_id.split("/")[2]
+        url = f"{ARM}/subscriptions/{sub}/providers/Microsoft.Insights/eventtypes/management/values"
+        params: dict | None = {"api-version": "2015-04-01", "$filter": activity_filter(app_id, days)}
+        events: list[dict] = []
+        for _ in range(max_pages):   # newest pages first; three pages are plenty for one app
+            data = self._call("GET", url, params=params).json()
+            events.extend(data.get("value") or [])
+            url, params = data.get("nextLink") or "", None
+            if not url:
+                break
+        return events
+
     def probe_https(self, url: str) -> None:
         """Complete a verified TLS handshake; any HTTP status is sufficient for this diagnostic."""
         response = self._http.get(url, timeout=(5, 10), stream=True)

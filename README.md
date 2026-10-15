@@ -211,6 +211,7 @@ acapilot opens on the **Apps** screen. A typical session:
 | `Enter` | App details: revisions and replicas |
 | `w` | Why is it failing? |
 | `c` | Compare with the same app in another environment |
+| `m` | Metrics (1h / 6h / 24h) and who changed the app |
 | `d` | Describe |
 | `l` | Logs |
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
@@ -269,6 +270,21 @@ several. Both apps' configuration is read (one call each) and lined up:
 `≠` marks a real difference, `◀`/`▶` an item that exists on one side only, and `≈` a value that differs only by
 the environment name (`https://pricing-dev…` vs `https://pricing-uat…`), which is usually expected. Only
 differences are shown; `a` shows every item, `s` swaps the sides and `y` copies the differences for a ticket.
+
+### Metrics and changes (`m`)
+
+Rest the cursor on an app for a moment and the preview adds a **Last hour** line: small charts of CPU, memory,
+requests and latency (and restarts, when there were any). Press `m` for the full view:
+
+- **Metrics** from Azure Monitor: CPU, memory, requests, latency, replicas and restarts, each as a text chart with
+  the latest value, average and maximum. `1`, `2` and `3` switch between the last hour, 6 hours and 24 hours.
+- **Changes** from the Azure activity log for the last 90 days: who updated, restarted, started or stopped the
+  app, when (IST), and whether it succeeded. Pipelines show as `pipeline (service principal …)`, managed
+  identities as `managed identity …`.
+
+Metrics and changes are read only for the app you select (one call each), are reused for a minute, and are skipped
+while Azure is throttling, so they do not add to the fleet-wide refresh. Reading them needs the Reader role, which
+includes Azure Monitor metrics and the activity log.
 
 ### App details and logs
 
@@ -396,11 +412,13 @@ available to the app or Azure CLI, run `acapilot export-ca`, set the printed PEM
 point acapilot at an IT-provided PEM with `--ca-bundle`, `ca_bundle` or `ACAPILOT_CA_BUNDLE`
 (`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification.
 
-**Deployment attribution:** the optional `BY` column reads the app's `deployedBy` resource tag. It displays compact
-initials in the list and the full tag value only in the selected app preview; recognized pipeline tags display
-`CI`, and managed-identity tags display `MI`. Azure does not infer the human who triggered a CI deployment: the
-deployment pipeline must set the tag (for example, from its initiating user's email) if that is the desired
-attribution. Untagged apps show `-`.
+**Deployment attribution:** the `BY` column shows initials of who deployed each app. It reads the app's
+`deployedBy` resource tag first. Apps without the tag are filled in gradually from the Azure activity log (one app
+every few seconds, only for apps on screen, paused while Azure throttles): the newest successful update's caller.
+Pipelines show `CI` and managed identities `MI`, because Azure records the pipeline's service principal, not the
+person who started it; to show the person, let the pipeline set the tag, for example
+`--tags deployedBy=$(Build.RequestedForEmail)` in Azure DevOps or `deployedBy=${{ github.actor }}` in GitHub Actions.
+The list shows initials only; the preview shows the full value and where it came from.
 
 ## Updating
 

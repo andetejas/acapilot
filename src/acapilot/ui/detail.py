@@ -27,7 +27,7 @@ from .restart import expire_restart, fail_restart, observe_restart, prepare_rest
 class AppScreen(K9sScreen):
     AUTO_FOCUS = "#replicas"
     HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
-             ("R", "Restart rev"), ("a", "Active only"), ("r", "Refresh"), ("esc", "Back"))
+             ("R", "Restart rev"), ("m", "Metrics"), ("a", "Active only"), ("r", "Refresh"), ("esc", "Back"))
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Back"),
         Binding("l", "logs", "Logs"),
@@ -36,6 +36,7 @@ class AppScreen(K9sScreen):
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("R", "restart", "Restart rev"),
+        Binding("m", "metrics", "Metrics & changes"),
         Binding("a", "toggle_all", "All revisions"),
         Binding("o", "portal", "Portal"),
         Binding("u", "url", "URL"),
@@ -414,6 +415,10 @@ class AppScreen(K9sScreen):
         self._watching = False
         self._render_info()
         self.app.notify(self.target.restart_message, severity="error", timeout=15)
+
+    def action_metrics(self) -> None:
+        from .insights import InsightsScreen
+        self.app.push_screen(InsightsScreen(self.target))
 
     def action_why(self) -> None:
         self.app.push_screen(DiagnoseScreen(self.target))

@@ -242,32 +242,55 @@ def test_log_markers_are_shown_but_never_copied():
     assert screen._visible("marker") and not screen._visible("info")
 
 
+async def wait_until(pilot, condition, timeout=15.0, step=0.2):
+    """Poll instead of a fixed pause: Windows CI runners are much slower than a laptop."""
+    waited = 0.0
+    while waited < timeout:
+        try:
+            if condition():
+                return True
+        except Exception:
+            pass
+        await pilot.pause(step)
+        waited += step
+    return bool(condition())
+
+
 def test_logs_show_app_and_system_lines_with_badges():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
-            table = app.screen.query_one("#apps", DataTable)
-            table.move_cursor(row=next(i for i in range(table.row_count)
-                                       if str(table.get_row_at(i)[0]).endswith("UNHEALTHY")))
+            def unhealthy_row():
+                table = app.screen.query_one("#apps", DataTable)
+                return next((i for i in range(table.row_count)
+                             if str(table.get_row_at(i)[0]).endswith("UNHEALTHY")), None)
+            assert await wait_until(pilot, lambda: unhealthy_row() is not None), "apps never loaded"
+            app.screen.query_one("#apps", DataTable).move_cursor(row=unhealthy_row())
             await pilot.press("l")
-            await pilot.pause(3.0)
+
+            def plains():
+                return [t.plain for t, _, _ in app.screen.history]
+
+            def complete():
+                lines = plains()
+                return (any(p.startswith(" App   OUT ") for p in lines)
+                        and any(p.startswith(" App   ERR ") for p in lines)
+                        and any(p.startswith("System STS ") and "ProbeFailed" in p for p in lines))
+            await wait_until(pilot, lambda: isinstance(app.screen, LogScreen) and complete())
             screen = app.screen
             assert isinstance(screen, LogScreen)
-            plains = [t.plain for t, _, _ in screen.history]
-            assert any(p.startswith(" App   OUT ") for p in plains)
-            assert any(p.startswith(" App   ERR ") for p in plains), "stderr lines carry ERR"
-            assert any(p.startswith("System STS ") and "ProbeFailed" in p for p in plains)
+            lines = plains()
+            assert any(p.startswith(" App   OUT ") for p in lines), lines[:10]
+            assert any(p.startswith(" App   ERR ") for p in lines), "stderr lines carry ERR"
+            assert any(p.startswith("System STS ") and "ProbeFailed" in p for p in lines), lines[:20]
             assert {s for _, _, s in screen.history} == {"app", "system"}
-            await pilot.press("a")
-            await pilot.pause(0.3)
-            assert screen.sources == "app"
             log = screen.query_one("#log", Log)
-            assert log.lines and not any(line.startswith("System") for line in log.lines)
             await pilot.press("a")
-            await pilot.pause(0.3)
+            assert screen.sources == "app"
+            assert await wait_until(pilot, lambda: log.lines and not any(x.startswith("System") for x in log.lines))
+            await pilot.press("a")
             assert screen.sources == "system"
-            assert log.lines and all(line.startswith("System") for line in log.lines)
+            assert await wait_until(pilot, lambda: log.lines and all(x.startswith("System") for x in log.lines))
             await pilot.press("a")
             assert screen.sources == "all"
     run(scenario)

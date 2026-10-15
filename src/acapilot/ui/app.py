@@ -61,7 +61,7 @@ class Acapilot(App):
     #filter {{ width: 44; height: 1; border: none; padding: 0 1; background: {C_PANEL}; }}
     #filter:focus {{ background: {C_FOCUS}; }}
     #pills {{ width: 1fr; height: 1; padding-left: 2; }}
-    #preview {{ height: auto; max-height: 5; padding: 0 1; border-top: solid {C_BORDER}; }}
+    #preview {{ height: auto; max-height: 6; padding: 0 1; border-top: solid {C_BORDER}; }}
     #statusbar {{ height: 1; padding: 0 1; }}
     #crumbs {{ height: auto; padding: 0 1; }}
     #info {{ height: auto; padding: 0 1; }}
@@ -78,6 +78,9 @@ class Acapilot(App):
     #ctrs {{ height: auto; max-height: 10; }}
     #ctr_scroll {{ height: 1fr; margin-top: 1; }}
     #raw {{ height: 1fr; }}
+    #charts {{ height: auto; padding: 1 1 0 1; }}
+    #changes-title {{ height: 1; margin-top: 1; }}
+    #changes {{ height: 1fr; }}
     ConfirmScreen, HelpScreen, PackageFolderScreen, FilterScreen, PickAppScreen {{ align: center middle; }}
     #pick {{ height: auto; max-height: 20; margin: 1 0; }}
     #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
