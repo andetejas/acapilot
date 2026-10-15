@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import evidence as ev
+from .masking import redact
 from .models import AppInfo
 from .util import _p
 
@@ -98,7 +99,8 @@ def parse_event(line: str) -> tuple[str, str]:
 
 
 def _clip(text: str, width: int = 200) -> str:
-    text = " ".join(str(text).split())
+    """One line of evidence: whitespace folded, secrets masked (logs can print connection strings), clipped."""
+    text = redact(" ".join(str(text).split()))
     return text if len(text) <= width else text[: width - 1] + "…"
 
 

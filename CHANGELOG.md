@@ -6,9 +6,33 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Demo data is neutral:** `--mock` uses made-up names (`demo-aca-dev`, `billing-api`, …) instead of real
+  environment and app names. Issue templates and a `CONTRIBUTING.md` guide were added.
+- **More secrets masked:** the "Why is it failing?" screen and its copied report (`y`) now mask passwords,
+  connection strings, tokens and keys that appear in container output or Azure events. Crash logs, `doctor`,
+  the comparison and the diagnosis share one rule set (`masking.py`), which also recognises client secrets,
+  account keys and private key blocks.
+- **Every colour can be themed:** status colours (UP, FAILED, …), log badges, warning badges and backgrounds now
+  follow `[theme]` in `config.toml`; the defaults are unchanged. New keys: `warn`, `deploying`, `stopped`, `muted`,
+  `app`, `system`, `background`, `surface`, `panel`, `hover`, `focus`, `selection`.
+- `SECURITY.md` describes what acapilot stores, what it masks and how to report a vulnerability.
+- Behind the scenes: the real Azure client and the `--mock` backend follow one tested contract
+  (`backend.AzureBackend`); config validation is checked against the settings; CI fails below 75% test coverage
+  and now runs ShellCheck and PSScriptAnalyzer on the scripts; new tests for the command line and terminal helpers.
+
 ## 0.1.5
 
-- Schedule daily Dependabot updates for Python dependencies and GitHub Actions, and run the full CI matrix daily.
+- **Works behind company proxies (AVD):** HTTPS now trusts the Windows certificate store, so certificates that
+  Edge trusts work in acapilot too. `acapilot export-ca` writes those certificates to a PEM file for `ca_bundle`,
+  the configured bundle is passed to the `az` log fallback, and `acapilot doctor` tests the Container Apps log
+  host and explains a certificate failure.
+- **Restart you can follow:** `R` restarts the selected app's active revision from the app list (and a chosen
+  revision in app details) after confirmation. Progress stays on screen ("new replica 0/1 ready…") until a new
+  ready replica is confirmed, or for at most 3 minutes; read-only environments still block restarts.
+- **Who deployed:** a `BY` column shows initials from the app's `deployedBy` tag (full value in the preview);
+  pipelines show `CI`, managed identities `MI`, and initials that collide get an extra letter.
+- Times in the status bar are shown in IST, the status bar only counts the apps on screen, and the app has an icon.
+- Daily Dependabot updates for Python dependencies and GitHub Actions, and a daily run of the full CI matrix.
 
 ## 0.1.4
 

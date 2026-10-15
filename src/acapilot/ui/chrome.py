@@ -10,6 +10,7 @@ from textual.widgets import Static
 from ..branding import (
     C_ACTION,
     C_ALERT,
+    C_BG,
     C_BORDER,
     C_KEY,
     C_LABEL,
@@ -29,13 +30,13 @@ from ..util import clip, now_ist
 class Pet(Static):
     """Small status companion that walks inside the right-hand logo column."""
 
-    DEFAULT_CSS = """
-    Pet {
+    DEFAULT_CSS = f"""
+    Pet {{
         width: 14;
         height: 3;
-        background: #000000;
+        background: {C_BG};
         content-align: left middle;
-    }
+    }}
     """
 
     _STATES = {

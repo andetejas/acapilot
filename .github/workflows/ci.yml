@@ -26,7 +26,29 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: ruff check src tests
-      - run: pytest --cov=acapilot --cov-report=term-missing
+      # Coverage may not drop below 75% (about 79% at 0.1.6); raise the bar as tests are added.
+      - run: pytest --cov=acapilot --cov-report=term-missing --cov-fail-under=75
+
+  shellcheck:
+    runs-on: ubuntu-latest   # shellcheck is preinstalled on GitHub's Ubuntu runners
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck --severity=warning scripts/*.sh
+
+  powershell:
+    # Errors only: the installers use Write-Host on purpose, which PSScriptAnalyzer would warn about.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $files = @(Get-ChildItem scripts -Filter *.ps1) + @(Get-ChildItem . -Filter chocolatey*.ps1)
+          $findings = @($files | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error })
+          $findings | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          if ($findings.Count) { throw "PSScriptAnalyzer found $($findings.Count) error(s)." }
 
   package:
     # Builds the Windows release zip exactly like a release and installs it with Chocolatey,

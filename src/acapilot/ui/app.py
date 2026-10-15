@@ -12,7 +12,20 @@ from textual.app import App, SystemCommand
 from textual.theme import Theme
 
 from .. import __version__, updates
-from ..branding import C_ALERT, C_BORDER, C_LABEL, C_OK, C_SCOPE, C_VALUE
+from ..branding import (
+    C_ALERT,
+    C_BG,
+    C_BORDER,
+    C_FOCUS,
+    C_HOVER,
+    C_LABEL,
+    C_OK,
+    C_PANEL,
+    C_SCOPE,
+    C_SELECTION,
+    C_SURFACE,
+    C_VALUE,
+)
 from ..models import AppInfo
 from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
 from ..util import _p
@@ -33,7 +46,7 @@ except ImportError:  # pragma: no cover
 class Acapilot(App):
     TITLE = "ACAPILOT"
     CSS = f"""
-    Screen {{ background: #000000; }}
+    Screen {{ background: {C_BG}; }}
     #chrome {{ height: 4; padding: 0 1; }}
     #hdr-info {{ width: 1fr; height: 4; }}
     #hdr-side {{ width: 50; height: 4; }}
@@ -45,22 +58,22 @@ class Acapilot(App):
         border-title-align: center; border-subtitle-align: right;
     }}
     #filterbar {{ height: 1; padding: 0 1; }}
-    #filter {{ width: 44; height: 1; border: none; padding: 0 1; background: #161b22; }}
-    #filter:focus {{ background: #1f2937; }}
+    #filter {{ width: 44; height: 1; border: none; padding: 0 1; background: {C_PANEL}; }}
+    #filter:focus {{ background: {C_FOCUS}; }}
     #pills {{ width: 1fr; height: 1; padding-left: 2; }}
     #preview {{ height: auto; max-height: 5; padding: 0 1; border-top: solid {C_BORDER}; }}
     #statusbar {{ height: 1; padding: 0 1; }}
     #crumbs {{ height: auto; padding: 0 1; }}
     #info {{ height: auto; padding: 0 1; }}
-    DataTable {{ height: 1fr; background: #000000; }}
-    DataTable > .datatable--header {{ background: #000000; color: {C_VALUE}; text-style: bold; }}
-    DataTable > .datatable--cursor {{ background: {C_OK}; color: #000000; text-style: bold; }}
-    DataTable > .datatable--hover {{ background: #16181d; }}
-    Log, RichLog {{ height: 1fr; background: #000000; }}
+    DataTable {{ height: 1fr; background: {C_BG}; }}
+    DataTable > .datatable--header {{ background: {C_BG}; color: {C_VALUE}; text-style: bold; }}
+    DataTable > .datatable--cursor {{ background: {C_OK}; color: {C_BG}; text-style: bold; }}
+    DataTable > .datatable--hover {{ background: {C_HOVER}; }}
+    Log, RichLog {{ height: 1fr; background: {C_BG}; }}
     TabbedContent {{ height: 1fr; }}
     TabbedContent ContentSwitcher {{ height: 1fr; }}
     TabPane {{ height: 1fr; padding: 0 1; }}
-    Tabs {{ background: #000000; }}
+    Tabs {{ background: {C_BG}; }}
     #traffic, #rules {{ height: auto; max-height: 14; margin-top: 1; }}
     #ctrs {{ height: auto; max-height: 10; }}
     #ctr_scroll {{ height: 1fr; margin-top: 1; }}
@@ -94,12 +107,12 @@ class Acapilot(App):
         self.register_theme(Theme(
             name="k9s", dark=True, primary=C_BORDER, secondary=C_SCOPE, accent=C_LABEL,
             success=C_OK, warning=C_LABEL, error=C_ALERT,
-            background="#000000", surface="#0d1117", panel="#161b22", foreground=C_VALUE,
+            background=C_BG, surface=C_SURFACE, panel=C_PANEL, foreground=C_VALUE,
             variables={
                 # Keep Textual's mouse selection readable in dark terminals. The
                 # default foreground is transparent, which hides selected logs.
-                "screen-selection-background": "#264f78",
-                "screen-selection-foreground": "#ffffff",
+                "screen-selection-background": C_SELECTION,
+                "screen-selection-foreground": C_VALUE,
             }))
         self.theme = "k9s"
         self.push_screen(AppsScreen(self.initial_env))

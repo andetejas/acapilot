@@ -17,8 +17,8 @@ def app_info(name, env):
                    running="Running", latest=f"{name}--1", ready=f"{name}--1", fqdn="", event_stream="")
 
 
-def app_json(env="dev", memory="1Gi", image_tag="1.0.1", extra_env=(), min_replicas=1, kv="kv-compass-dev"):
-    return {"identity": {"type": "UserAssigned", "userAssignedIdentities": {"/subs/x/id-compass": {}}},
+def app_json(env="dev", memory="1Gi", image_tag="1.0.1", extra_env=(), min_replicas=1, kv="vault-demo-dev"):
+    return {"identity": {"type": "UserAssigned", "userAssignedIdentities": {"/subs/x/id-demo": {}}},
             "properties": {
                 "workloadProfileName": "Consumption",
                 "configuration": {
@@ -27,11 +27,11 @@ def app_json(env="dev", memory="1Gi", image_tag="1.0.1", extra_env=(), min_repli
                                 "traffic": [{"latestRevision": True, "weight": 100}]},
                     "secrets": [{"name": "db-password"},
                                 {"name": "sb", "keyVaultUrl": f"https://{kv}.vault.azure.net/secrets/sb/abc123",
-                                 "identity": "/subs/x/id-compass"}],
-                    "registries": [{"server": "acr.azurecr.io", "identity": "/subs/x/id-compass"}]},
+                                 "identity": "/subs/x/id-demo"}],
+                    "registries": [{"server": "registry.example.invalid", "identity": "/subs/x/id-demo"}]},
                 "template": {
                     "containers": [{
-                        "name": "api", "image": f"acr.azurecr.io/api:{image_tag}",
+                        "name": "api", "image": f"registry.example.invalid/api:{image_tag}",
                         "resources": {"cpu": 0.5, "memory": memory},
                         "env": [{"name": "PROFILE", "value": env},
                                 {"name": "PRICING_URL", "value": f"https://pricing-{env}.example.com"},
@@ -53,12 +53,12 @@ def test_pairs_the_same_app_across_environments():
     names = [(a.name, a.env) for a in compare.counterparts(source, apps)]
     assert ("orders-api", "cae-uat") in names and ("orders-api-dev", "shared") in names
     assert ("billing", "cae-uat") not in names
-    assert compare.env_word("rfc-compass-cae-uat") == "uat" and compare.base_name("orders-api-prd") == "orders-api"
+    assert compare.env_word("demo-aca-uat") == "uat" and compare.base_name("orders-api-prd") == "orders-api"
 
 
 def test_differences_expected_differences_and_one_sided_items():
     left = compare.snapshot(app_json("dev"))
-    right = compare.snapshot(app_json("uat", memory="2Gi", image_tag="1.0.2", min_replicas=0, kv="kv-compass-uat",
+    right = compare.snapshot(app_json("uat", memory="2Gi", image_tag="1.0.2", min_replicas=0, kv="vault-demo-uat",
                                       extra_env=[{"name": "NEW_FLAG", "value": "on"}]))
     rows = rows_by_item(compare.diff(left, right, "cae-dev", "cae-uat"))
     assert rows[("image", "image")].status == compare.CHANGED
@@ -66,7 +66,7 @@ def test_differences_expected_differences_and_one_sided_items():
     assert rows[("scale", "min replicas")].status == compare.CHANGED
     assert rows[("env", "PROFILE")].status == compare.EXPECTED          # dev vs uat only
     assert rows[("env", "PRICING_URL")].status == compare.EXPECTED
-    assert rows[("secrets", "sb")].status == compare.EXPECTED           # kv-compass-dev vs kv-compass-uat
+    assert rows[("secrets", "sb")].status == compare.EXPECTED           # vault-demo-dev vs vault-demo-uat
     assert rows[("env", "NEW_FLAG")].status == compare.ONLY_RIGHT
     assert rows[("env", "DB_PASSWORD")].status == compare.SAME
     assert rows[("probes", "Readiness")].status == compare.SAME
@@ -99,12 +99,12 @@ def test_c_compares_the_selected_app_with_another_environment():
             screen = app.screen
             table = screen.query_one("#apps", DataTable)
             billing = next(a for a in screen._visible()
-                           if a.name == "ms-billing-service" and a.env.endswith("dev"))
+                           if a.name == "billing-api" and a.env.endswith("dev"))
             table.move_cursor(row=table.get_row_index(billing.id))
             await pilot.press("c")
             await pilot.pause(0.3)
             picker = app.screen.query_one("#pick", OptionList)      # qa and uat both match: ask which
-            uat = next(i for i, o in enumerate(picker._options) if o.id and o.id.endswith("ms-billing-service")
+            uat = next(i for i, o in enumerate(picker._options) if o.id and o.id.endswith("billing-api")
                        and "uat" in o.id)
             picker.highlighted = uat
             await pilot.press("enter")

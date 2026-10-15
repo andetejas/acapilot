@@ -1,0 +1,39 @@
+# Contributing
+
+Thanks for helping improve ACAPILOT. Bug reports, focused fixes, tests, and feature proposals are welcome.
+
+## Development setup
+
+Requirements: Python 3.10 or newer and Git. Azure access is not needed for the test suite.
+
+```bash
+git clone https://github.com/andetejas/acapilot.git
+cd acapilot
+python -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+python -m acapilot --mock          # try the app with offline sample data
+python -m pytest -q
+python -m ruff check src tests
+```
+
+## Making a change
+
+1. Branch from the latest `main` and keep the change focused.
+2. Add or update tests for behavior changes. Keep tests offline and use mock Azure data.
+3. Add a concise user-facing note under **Unreleased** in `CHANGELOG.md` for changes that affect users.
+4. Run `python -m ruff check src tests` and `python -m pytest -q`.
+5. Open a pull request to `main` and describe the problem, solution, and verification.
+
+## Packaging notes
+
+- Add every new Python module to `acapilot.spec`; a test verifies the PyInstaller import list.
+- Keep PowerShell scripts ASCII-only for Windows PowerShell 5.1 compatibility.
+- Never commit credentials, private endpoints, or real organization/resource identifiers. Use reserved example
+  domains such as `example.invalid` in fixtures.
+- Do not disable TLS verification to work around certificate problems.
+
+## Reporting issues
+
+Use the Bug report or Feature request form in GitHub Issues. Remove credentials, tenant or subscription IDs,
+private hostnames, and other organization-specific information before including logs or screenshots.

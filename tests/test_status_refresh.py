@@ -41,7 +41,7 @@ def test_refresh_reads_only_new_changed_or_stale_apps():
             await pilot.pause(2.0)
             assert az.revision_calls == first, "unchanged healthy apps are not re-read"
 
-            az.rows[0]["latest"] = "customer-portal--v99"   # a new deployment shows up in Resource Graph
+            az.rows[0]["latest"] = "demo-web--v99"   # a new deployment shows up in Resource Graph
             screen.load()
             await pilot.pause(2.0)
             assert az.revision_calls == first + 1, "only the changed app is re-read"

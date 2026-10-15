@@ -15,8 +15,8 @@ def write(tmp_path, text):
 def test_defaults_without_a_file():
     cfg = config_mod.load("/does/not/exist.toml")
     assert (cfg.refresh, cfg.parallel, cfg.shell, cfg.path) == (30, 4, "sh", "")
-    assert cfg.is_read_only("rfc-compass-cae-prd")
-    assert not cfg.is_read_only("rfc-compass-cae-dev")
+    assert cfg.is_read_only("demo-aca-prd")
+    assert not cfg.is_read_only("demo-aca-dev")
 
 
 def test_file_values_are_read(tmp_path):
@@ -89,3 +89,17 @@ def test_config_with_a_byte_order_mark_is_read(tmp_path):
     path.write_bytes("\ufeffrefresh = 45\nupdate_source = 'C:\\pkgs'\n".encode("utf-8"))
     cfg = config_mod.load(str(path))
     assert cfg.refresh == 45 and cfg.update_source == "C:\\pkgs" and not cfg.note
+
+
+def test_validation_keys_match_the_config_dataclass():
+    """A new setting must be added to both Config and KNOWN_KEYS, with the same type, or validation skips it."""
+    import dataclasses
+
+    from acapilot import config as config_mod
+    file_key = {"exec_mode": "exec"}                  # attribute name -> name in config.toml
+    internal = {"path", "note"}                       # set by acapilot, never read from the file
+    fields = {file_key.get(f.name, f.name): f.type for f in dataclasses.fields(config_mod.Config)
+              if f.name not in internal}
+    assert set(fields) == set(config_mod.KNOWN_KEYS)
+    for key, kind in config_mod.KNOWN_KEYS.items():
+        assert str(fields[key]).split("[")[0] == kind.__name__, key

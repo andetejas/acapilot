@@ -119,8 +119,8 @@ def test_read_only_environment_blocks_writes():
         app = make_app(read_only=["*"])
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(1.5)
-            assert app.is_read_only("rfc-compass-cae-dev")
-            assert not app.guard("rfc-compass-cae-dev", "restarting")
+            assert app.is_read_only("demo-aca-dev")
+            assert not app.guard("demo-aca-dev", "restarting")
             await pilot.press("enter")
             await pilot.pause(2.0)
             await pilot.press("R")  # restart must not open a confirmation dialog

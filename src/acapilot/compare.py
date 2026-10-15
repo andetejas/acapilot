@@ -10,6 +10,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 
+from .masking import looks_secret as _looks_secret
 from .util import _p
 
 # Environment words that appear in environment and app names. A value that differs only by these words
@@ -24,10 +25,6 @@ AREA_TITLES = {"image": "Image", "revisions": "Revisions & traffic", "resources"
                "scale": "Scaling", "env": "Environment variables", "secrets": "Secrets & Key Vault",
                "probes": "Health probes", "ingress": "Ingress & networking", "identity": "Identity"}
 
-_SECRET_NAME = re.compile(r"pass(word|wd)?|secret|token|api[-_]?key|access[-_]?key|private|credential|"
-                          r"conn(ection)?[-_]?str|sas|signature", re.I)
-_SECRET_VALUE = re.compile(r"(AccountKey|SharedAccessKey|Password|Pwd|sig|client_secret)=|-----BEGIN|"
-                           r"^eyJ[\w-]{10,}\.|^[A-Za-z0-9+/]{40,}={0,2}$", re.I)
 _SPLIT = re.compile(r"[-_.]")
 
 
@@ -46,7 +43,7 @@ class DiffRow:
 
 # ---- pairing ------------------------------------------------------------------------------------------------
 def env_word(name: str, words: tuple[str, ...] = ENV_WORDS) -> str:
-    """The environment word in an environment or resource name: 'rfc-compass-cae-uat' -> 'uat'."""
+    """The environment word in an environment or resource name: 'demo-aca-uat' -> 'uat'."""
     found = [part for part in _SPLIT.split((name or "").lower()) if part in words]
     return found[-1] if found else ""
 
@@ -69,8 +66,7 @@ def _fingerprint(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
 
 
-def looks_secret(name: str, value: str) -> bool:
-    return bool(_SECRET_NAME.search(name or "") or _SECRET_VALUE.search(value or ""))
+looks_secret = _looks_secret  # the shared rule in masking.py; kept here for existing imports
 
 
 def _last(resource_id: str) -> str:

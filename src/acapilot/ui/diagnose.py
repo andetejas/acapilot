@@ -11,7 +11,7 @@ from textual.containers import Container, VerticalScroll
 from textual.widgets import Static
 
 from .. import evidence as ev
-from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
+from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE, C_WARN
 from ..constants import STYLE
 from ..diagnose import CRITICAL, HIGH, INFO, LOW, OK, WARNING, Finding, analyze, report_text
 from ..logs import LogStyler
@@ -20,7 +20,7 @@ from ..util import _p
 from .chrome import K9sScreen
 from .logs import LogScreen
 
-BADGE = {CRITICAL: ("CRITICAL", f"bold black on {C_ALERT}"), WARNING: ("WARNING", "bold black on #ffd866"),
+BADGE = {CRITICAL: ("CRITICAL", f"bold black on {C_ALERT}"), WARNING: ("WARNING", f"bold black on {C_WARN}"),
          INFO: ("INFO", f"bold black on {C_KEY}"), OK: ("OK", f"bold black on {C_OK}")}
 
 

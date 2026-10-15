@@ -18,6 +18,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from .masking import redact
 from .util import IST
 
 _ISO = re.compile(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?")
@@ -139,7 +140,7 @@ class ErrorGroup:
         where = f", {len(self.replicas)} replicas" if len(self.replicas) > 1 else ""
         when = f" (first {ist(self.first)}, last {ist(self.last)} IST{where})" if self.first else \
             (f" ({len(self.replicas)} replicas)" if where else "")
-        sample = " ".join(self.sample.split())
+        sample = redact(" ".join(self.sample.split()))
         sample = sample if len(sample) <= 140 else sample[:139] + "…"
         return f"×{self.count}  {sample}{when}"
 

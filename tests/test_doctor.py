@@ -20,7 +20,7 @@ def fake_run(answers):
 
 
 AZ_OK = {"version": (0, json.dumps({"azure-cli": "2.64.0", "extensions": {"containerapp": "1.1.0"}})),
-         "account": (0, json.dumps({"user": {"name": "you@example.com"}, "name": "RFC-COMMON-NPRD-02"}))}
+         "account": (0, json.dumps({"user": {"name": "you@example.com"}, "name": "DEMO-NONPROD"}))}
 
 
 class FakeClient:
@@ -30,7 +30,7 @@ class FakeClient:
     def subscriptions(self):
         if self.fail:
             raise self.fail
-        return [{"subscriptionId": "s1", "displayName": "RFC-COMMON-NPRD-02"}]
+        return [{"subscriptionId": "s1", "displayName": "DEMO-NONPROD"}]
 
     def graph(self, query, subs):
         if query == doctor.GRAPH_LOG_ENDPOINT:
@@ -91,10 +91,10 @@ def test_doctor_probes_aca_log_host_and_explains_tls_failure(tmp_path):
 
 def test_old_cli_no_apps_and_unknown_subscription_filter_are_warnings(tmp_path):
     answers = dict(AZ_OK, version=(0, json.dumps({"azure-cli": "2.40.0", "extensions": {}})))
-    r = results(Config(subscriptions=["RFC-TYPO"]), answers=answers, client=FakeClient(apps=0), tmp_path=tmp_path)
+    r = results(Config(subscriptions=["DEMO-TYPO"]), answers=answers, client=FakeClient(apps=0), tmp_path=tmp_path)
     assert r["Azure CLI"].status == doctor.WARN and "az upgrade" in r["Azure CLI"].fix
     assert r["containerapp extension"].status == doctor.INFO
-    assert r["Subscription filter"].status == doctor.WARN and "RFC-TYPO" in r["Subscription filter"].detail
+    assert r["Subscription filter"].status == doctor.WARN and "DEMO-TYPO" in r["Subscription filter"].detail
     assert r["Container apps"].status == doctor.WARN
 
 

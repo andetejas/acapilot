@@ -47,8 +47,21 @@ LEVEL_STYLE = {"error": "red", "warn": "yellow"}
 # Source and stream badges at the start of every log line, like the Container Apps portal:
 #   "System STS …"  Azure platform event   "  App  OUT …"  container stdout   "  App  ERR …"  stderr
 SOURCE_LABEL = {"app": "App", "system": "System"}
-SOURCE_STYLE = {"app": "bold black on #4fd1c5", "system": "bold white on #8b5cf6"}
-KIND_STYLE = {"OUT": "bold black on #7ee787", "ERR": "bold white on #ff6b6b", "STS": "bold black on #b9c0c7"}
+SOURCE_STYLE: dict[str, str] = {}
+KIND_STYLE: dict[str, str] = {}
+
+
+def rebuild_styles() -> None:
+    """Log badge colours from branding ([theme] app, system, ok, alert, action); updated in place."""
+    from . import branding as b
+    SOURCE_STYLE.clear()
+    SOURCE_STYLE.update({"app": f"bold black on {b.C_APP}", "system": f"bold white on {b.C_SYSTEM}"})
+    KIND_STYLE.clear()
+    KIND_STYLE.update({"OUT": f"bold black on {b.C_OK}", "ERR": f"bold white on {b.C_ALERT}",
+                       "STS": f"bold black on {b.C_ACTION}"})
+
+
+rebuild_styles()
 BADGE_WIDTH = 11  # 6 for the source, a space, 3 for the stream, a space
 
 

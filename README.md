@@ -165,7 +165,7 @@ first thing to run when acapilot does not work for a teammate.
 
 ```text
 ✔ PASS  Azure CLI                2.64.0 at C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd
-✔ PASS  Azure sign-in            you@company.com · default subscription RFC-COMMON-NPRD-02
+✔ PASS  Azure sign-in            you@example.com · default subscription DEMO-NONPROD
 ✖ FAIL  Azure access             Network error: SSLError certificate verify failed
                                  → Check that the AVD trusts its corporate proxy CA. Ask IT to deploy it to
                                    the Windows trusted root store, or run `acapilot export-ca` and configure its PEM with ca_bundle.
@@ -349,7 +349,7 @@ tests/            unit tests and offline UI tests
 Create a starter file with `acapilot --write-config` (`~/.acapilot/config.toml`). Command-line options override it.
 
 ```toml
-subscriptions = ["RFC-COMMON-NPRD-02"]   # names or IDs; empty means all
+subscriptions = []                         # empty means all; set explicit names or IDs to narrow scope
 env = "dev"                              # start filtered to matching environments
 refresh = 30                             # seconds between list refreshes (minimum 10)
 status_refresh = 300                     # seconds between revision re-reads for healthy apps
@@ -361,6 +361,10 @@ ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate
 ```
 
 Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`.
+
+**Colours:** every colour can be changed in a `[theme]` table, for example `ok = "#00ff7f"` or `background = "#0b0e14"`.
+Keys: `label value key action scope alert ok border warn deploying stopped muted app system background surface
+panel hover focus selection`.
 
 ```text
 acapilot [options]
@@ -466,29 +470,8 @@ and pull requests. Updates are not auto-merged: review the Dependabot pull reque
 
 ## Contributing
 
-```bash
-git clone https://github.com/andetejas/acapilot.git
-cd acapilot
-python -m venv .venv
-source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-python -m acapilot --mock          # offline, safe sample data
-python -m pytest -q                # tests
-ruff check .                       # lint
-```
-
-Workflow:
-
-1. Create a branch from `main` (the maintainer uses `andetejas-optimize-performance`).
-2. Make the change, add or update tests, and add a line under **Unreleased** in `CHANGELOG.md` describing it for
-   users.
-3. Run `ruff check .` and `python -m pytest -q`.
-4. Open a pull request into `main`. CI must pass; add `[minor]` or `[major]` to the title when needed.
-5. Merge. The version, tag and release happen automatically.
-
-Rules that keep the Windows build healthy: PowerShell scripts must be ASCII-only (Windows PowerShell 5.1 misreads
-other characters), every new Python module must be listed in `acapilot.spec` (a test checks this), and no
-credentials ever go into the repository — use GitHub secrets.
+See the [contribution guide](CONTRIBUTING.md) for development setup, tests, packaging notes, and pull request
+expectations. Bug reports and feature ideas can be submitted with the repository's issue forms.
 
 ## Troubleshooting
 
@@ -511,6 +494,8 @@ for a shell, and permission to list secrets to see secret values. Azure RBAC is 
 
 Environments whose names contain `prd`, `prod` or `production` are read-only by default, every action asks for
 confirmation, and secret values stay masked until you reveal one (`show_secrets = false` turns revealing off).
+
+See [SECURITY.md](SECURITY.md) for what acapilot stores on disk, what it masks, and how to report a vulnerability.
 
 ## License
 

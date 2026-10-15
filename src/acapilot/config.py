@@ -8,7 +8,7 @@ Everything is optional. Command line flags always win over the file.
     shell = "sh"
     exec = "auto"               # auto | window | inline
     logs = "auto"               # auto | rest | az
-    subscriptions = ["RFC-COMMON-NPRD-02"]
+    subscriptions = []        # empty means all subscriptions; set explicit names or IDs to narrow scope
     read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
     show_secrets = true         # allow revealing secret values at all
     check_updates = true        # look for a newer version on the Chocolatey feed at startup
@@ -191,6 +191,8 @@ check_updates = true
 update_source = ""
 
 [theme]
+# Any colour can be changed. Keys: label value key action scope alert ok border warn deploying stopped muted
+# app system background surface panel hover focus selection
 # label = "#f0a45d"
 # border = "#2f81f7"
 '''

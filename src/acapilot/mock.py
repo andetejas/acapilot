@@ -17,21 +17,21 @@ class MockAzure:
         self.restart_generation = {}
         scenarios = ["up", "up", "idle", "revfail", "up", "unhealthy", "failed", "up"]
         i = 0
-        for env in ("rfc-compass-cae-dev", "rfc-compass-cae-qa", "rfc-compass-cae-uat"):
-            for name in ("customer-portal", "ms-billing-service", "ms-card-service",
-                         "ms-iam-service", "ms-pricing-service", "ms-saxo-adapter"):
+        for env in ("demo-aca-dev", "demo-aca-qa", "demo-aca-uat"):
+            for name in ("demo-web", "billing-api", "card-api",
+                         "identity-api", "pricing-api", "shipping-adapter"):
                 s = scenarios[i % len(scenarios)]
                 i += 1
-                rg = env.replace("-cae-", "-rg-")
+                rg = env.replace("-aca-", "-rg-")
                 app_id = f"/subscriptions/0000-mock/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{name}"
                 latest, ready = f"{name}--v{i + 1}", f"{name}--v{i}" if s == "revfail" else f"{name}--v{i + 1}"
                 self.rows.append({"id": app_id, "name": name, "env": env, "resourceGroup": rg,
                                   "subscriptionId": "0000-mock",
                                   "location": "westeurope" if env.endswith("uat") else "germanywestcentral",
                                   "prov": "Failed" if s == "failed" else "Succeeded", "running": "Running",
-                                  "latest": latest, "ready": ready, "fqdn": f"{name}.mock.azurecontainerapps.io",
+                                  "latest": latest, "ready": ready, "fqdn": f"{name}.mock.example.invalid",
                                   "eventStream": "mock", "image": self._image(name, i), "containerCount": 1,
-                                  "deployedBy": "alex.lee@example.com" if i % 2 else "GitHub Actions",
+                                  "deployedBy": "ci-bot@example.invalid" if i % 2 else "GitHub Actions",
                                   "envType": {"dev": "Workload profiles", "qa": "Consumption only",
                                               "uat": "Express"}[env.rsplit("-", 1)[1]]})
                 reps = {"up": 2, "idle": 0, "revfail": 1, "unhealthy": 1, "failed": 0}[s]
@@ -51,13 +51,13 @@ class MockAzure:
 
     @staticmethod
     def _image(name, i):
-        return f"acrrfccompass.azurecr.io/compass/{name}:1.0.1090{i:02d}"
+        return f"registry.example.invalid/demo/{name}:1.0.1090{i:02d}"
 
-    def _template(self, name, i, env="rfc-compass-cae-dev"):
+    def _template(self, name, i, env="demo-aca-dev"):
         short = env.rsplit("-", 1)[1]
         # A few realistic differences between environments, for the compare screen.
-        memory = "2Gi" if (short == "uat" and name == "ms-billing-service") else "1Gi"
-        min_replicas = 0 if (short == "qa" and name == "ms-pricing-service") else 1
+        memory = "2Gi" if (short == "uat" and name == "billing-api") else "1Gi"
+        min_replicas = 0 if (short == "qa" and name == "pricing-api") else 1
         extra = [{"name": "FEATURE_NEW_PRICING", "value": "true"}] if short == "dev" else []
         return {
             "containers": [{
@@ -66,7 +66,7 @@ class MockAzure:
                 "env": [
                     {"name": "SPRING_PROFILES_ACTIVE", "value": short},
                     {"name": "SERVER_PORT", "value": "8080"},
-                    {"name": "PRICING_URL", "value": f"https://pricing-{short}.compass.example.com"},
+                    {"name": "PRICING_URL", "value": f"https://pricing-{short}.example.invalid"},
                     {"name": "HTTP_TIMEOUT_MS", "value": "5000" if short == "uat" else "30000"},
                     *extra,
                     {"name": "DB_PASSWORD", "secretRef": "db-password"},
@@ -91,27 +91,27 @@ class MockAzure:
         rev = self.revs[app_id][0]
         return {"id": app_id, "name": row["name"], "location": row["location"],
                 "identity": {"type": "UserAssigned", "userAssignedIdentities": {
-                    "/subscriptions/0000-mock/resourceGroups/rg/providers"
-                    "/Microsoft.ManagedIdentity/userAssignedIdentities/id-compass": {}}},
-                "systemData": {"createdBy": "pipeline@example.com", "createdAt": "2026-01-10T10:00:00Z",
+                    "/subscriptions/0000-mock/resourceGroups/rg-demo/providers"
+                    "/Microsoft.ManagedIdentity/userAssignedIdentities/id-demo": {}}},
+                "systemData": {"createdBy": "automation@example.invalid", "createdAt": "2026-01-10T10:00:00Z",
                                "lastModifiedBy": "azure-devops-sp", "lastModifiedAt": "2026-09-15T08:00:00Z"},
                 "properties": {
                     "provisioningState": row["prov"], "runningStatus": "Running",
                     "workloadProfileName": "Consumption", "latestRevisionName": row["latest"],
-                    "latestReadyRevisionName": row["ready"], "outboundIpAddresses": ["20.1.2.3", "20.1.2.4"],
+                    "latestReadyRevisionName": row["ready"], "outboundIpAddresses": ["203.0.113.10", "203.0.113.11"],
                     "configuration": {
                         "activeRevisionsMode": "Single",
-                        "ingress": {"external": row["name"] == "customer-portal", "fqdn": row["fqdn"],
+                        "ingress": {"external": row["name"] == "demo-web", "fqdn": row["fqdn"],
                                     "targetPort": 8080, "transport": "Auto", "allowInsecure": False,
                                     "traffic": [{"latestRevision": True, "weight": 100}],
-                                    "ipSecurityRestrictions": [{"name": "office", "ipAddressRange": "10.0.0.0/8",
+                                    "ipSecurityRestrictions": [{"name": "office", "ipAddressRange": "192.0.2.0/24",
                                                                 "action": "Allow"}]},
                         "secrets": [{"name": "db-password"},
                                     {"name": "servicebus-connection",
-                                     "keyVaultUrl": f"https://kv-compass-{row['env'].rsplit('-', 1)[1]}"
+                                     "keyVaultUrl": f"https://vault-demo-{row['env'].rsplit('-', 1)[1]}"
                                                     ".vault.azure.net/secrets/sb-conn",
-                                     "identity": "id-compass"}],
-                        "registries": [{"server": "acrrfccompass.azurecr.io", "identity": "id-compass"}],
+                                     "identity": "id-demo"}],
+                        "registries": [{"server": "registry.example.invalid", "identity": "id-demo"}],
                         "dapr": {"enabled": False},
                     },
                     "template": _p(rev, "template"),
@@ -119,21 +119,37 @@ class MockAzure:
 
     def list_secrets(self, app_id):
         time.sleep(0.1)
-        return {"db-password": "mock-P@ssw0rd!", "servicebus-connection": "Endpoint=sb://mock.servicebus.windows.net/"}
+        return {"db-password": "example-not-a-secret",
+                "servicebus-connection": "Endpoint=sb://example.invalid/"}
+
+    calls = 0        # same attributes as AzureClient (see backend.AzureBackend)
+    throttled = 0
 
     def identity(self):
         return "you@example.com (mock)"
 
+    def identity_key(self):
+        return "mock-tenant:mock-user"
+
+    def reset_auth(self):
+        """Nothing to forget: mock mode has no sign-in."""
+
+    def throttled_recently(self, window=120.0):
+        return False
+
+    def probe_https(self, url):
+        """Mock mode makes no network calls, so every host is reachable."""
+
     def subscriptions(self, max_age=60.0):
         return [
-            {"subscriptionId": "0000-mock", "displayName": "RFC-COMMON-NPRD-02 (mock)"},
-            {"subscriptionId": "0001-mock", "displayName": "RFC-COMMON-PRD-01 (mock)"},
+            {"subscriptionId": "0000-mock", "displayName": "DEMO-NONPROD (mock)"},
+            {"subscriptionId": "0001-mock", "displayName": "DEMO-PROD (mock)"},
         ]
 
     def resource_groups(self, subscription_id):
         return sorted({row["resourceGroup"] for row in self.rows if row["subscriptionId"] == subscription_id})
 
-    def graph(self, query, subs):
+    def graph(self, query, subscription_ids):
         time.sleep(0.2)
         return self.rows
 

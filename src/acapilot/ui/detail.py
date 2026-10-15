@@ -48,8 +48,11 @@ class AppScreen(K9sScreen):
         self.show_all = True
         self.meta: dict[str, tuple[str, str | None, str | None]] = {}
         self._row_values: dict[str, tuple] = {}
+        # Both the lock and exclusive=True on load() are needed: exclusive only cancels the previous worker, and a
+        # thread worker cannot be interrupted while it waits for Azure, so two loads could still overlap.
         self._load_lock = threading.Lock()
         self._loading = False
+        # Live-watch state, see _poll_live for the full picture.
         self._watching = self.target.status == "DEPLOYING" or self.target.latest != self.target.ready
         self._restart_watch_until = 0.0
         self._stable_checks = 0
@@ -175,6 +178,21 @@ class AppScreen(K9sScreen):
         self._stable_checks = 0
 
     def _poll_live(self) -> None:
+        """Runs every 5 s. Keeps the screen live while something is changing, without polling Azure for nothing.
+
+        States (all on this screen instance):
+
+            idle ── app DEPLOYING / latest != ready ──► watching (deploy)   re-read every 5 s until settled
+            idle ── R confirmed ─► restart requested ─► watching (restart) replicas probed every 10 s
+                                                         │  new replica ready  ─► restarted ✔ (stop)
+                                                         │  3 min, none ready  ─► not confirmed ✖ (stop)
+                                                         └  403 on the probe   ─► failed ✖ (stop)
+            watching (deploy) ── 2 refreshes in a row without a deployment ─► idle
+
+        _restart_watch_until  deadline of a restart watch (0 when none); app.restart_* holds the shown message
+        _stable_checks        refreshes in a row that showed nothing changing
+        _retry_at, _poll_delay back-off after a failed refresh: 5 s, doubling up to 60 s
+        """
         if expire_restart(self.target):
             self._watching = False
             self._render_info()
@@ -382,8 +400,9 @@ class AppScreen(K9sScreen):
             self.app.call_from_thread(self._restart_accepted)
         except Exception as exc:
             self.app.call_from_thread(self._restart_failed, str(exc))
-        time.sleep(3)
-        self.app.call_from_thread(self.load)
+        # Re-read the table once Azure has had a moment to create the new replica. A timer on the UI thread
+        # instead of time.sleep(3) here, so this worker thread is not held for nothing.
+        self.app.call_from_thread(self.set_timer, 3, self.load)
 
     def _restart_accepted(self) -> None:
         self.target.restart_message = (f"restart accepted · waiting for new ready replicas "

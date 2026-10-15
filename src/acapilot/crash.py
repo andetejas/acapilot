@@ -8,27 +8,16 @@ from __future__ import annotations
 
 import os
 import platform
-import re
 import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
 
+from .masking import redact as _redact
+
 KEEP = 10  # crash logs kept; older ones are removed
 
-_SECRETS = [
-    (re.compile(r"(Bearer\s+)[\w\-.~+/]+=*", re.I), r"\1***"),
-    (re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*"), "***jwt***"),
-    (re.compile(r"((?:AccountKey|SharedAccessKey|Password|Pwd|sig|client_secret|token|api[-_]?key)\s*[=:]\s*)"
-                r"['\"]?[^\s;'\"&,]+", re.I), r"\1***"),
-    (re.compile(r"(\"(?:token|accessToken|access_token|password|secret|value)\"\s*:\s*\")[^\"]*", re.I), r"\1***"),
-]
-
-
-def redact(text: str) -> str:
-    for pattern, replacement in _SECRETS:
-        text = pattern.sub(replacement, text)
-    return text
+redact = _redact  # re-exported: doctor.py and older callers import redact from here
 
 
 def crash_dir() -> Path:

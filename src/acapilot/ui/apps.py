@@ -16,7 +16,7 @@ from textual.widgets import DataTable, Input, Static
 from .. import __version__ as VERSION
 from .. import inventory_cache
 from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilient
-from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE
+from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
 from ..models import AppInfo
@@ -557,7 +557,7 @@ class AppsScreen(K9sScreen):
         for key, label in (("status", "Status"), ("env_type", "Type"), ("region", "Region")):
             value = self._filter_label(key)
             active = value != "All"
-            t.append(f" {label}: {value} ▾ ", style=f"bold black on {C_LABEL}" if active else f"{C_KEY} on #161b22")
+            t.append(f" {label}: {value} ▾ ", style=f"bold black on {C_LABEL}" if active else f"{C_KEY} on {C_PANEL}")
             t.append(" ")
         t.append(" f filters", style="dim")
         if self.status_filter or self.type_filter or self.region_filter or self.query_text:
@@ -796,14 +796,14 @@ class AppsScreen(K9sScreen):
         throttled = getattr(az, "throttled_recently", None)
         if throttled and throttled(60):  # only after Azure actually answered 429
             bar.append(f" ⚠ Azure throttled {getattr(az, 'throttled', 0)}× · backing off ",
-                       style="bold black on #ffd866")
+                       style=f"bold black on {C_WARN}")
             bar.append("  ")
         if self.app.auth_expired:
-            bar.append(" ⚠ sign-in expired · press L ", style="bold black on #ff6b6b")
+            bar.append(" ⚠ sign-in expired · press L ", style=f"bold black on {C_ALERT}")
             bar.append("  ")
         if self.failed_subs:
             n = len(self.failed_subs)
-            bar.append(f" ⚠ {n} subscription{'s' if n != 1 else ''} failed ", style="bold black on #ffd866")
+            bar.append(f" ⚠ {n} subscription{'s' if n != 1 else ''} failed ", style=f"bold black on {C_WARN}")
             bar.append("  ")
         info = []
         if self.pending:

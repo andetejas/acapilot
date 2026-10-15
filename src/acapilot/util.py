@@ -7,8 +7,13 @@ from datetime import datetime, timedelta, timezone
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
-def _p(obj: dict, key: str, default=None):
+def prop(obj: dict, key: str, default=None):
+    """A field from an Azure resource's "properties" block: prop(revision, "active") reads
+    revision["properties"]["active"]. Missing properties give the default instead of an error."""
     return (obj.get("properties") or {}).get(key, default)
+
+
+_p = prop  # short name used throughout the code; prop() is the readable one for new code
 
 
 def short_image(image: str | None) -> str:
@@ -54,7 +59,7 @@ def deployed_text(ts: str | None) -> str:
 
 
 def image_tag(image: str | None, app_name: str = "") -> str:
-    """acr.io/team/ms-billing-service:1.0.3 -> 1.0.3 when the repository is named like the app, else repo:tag."""
+    """acr.io/team/billing-api:1.0.3 -> 1.0.3 when the repository is named like the app, else repo:tag."""
     short = short_image(image)
     repo, sep, tag = short.rpartition(":")
     if sep and app_name and repo == app_name:
@@ -119,7 +124,7 @@ def deployment_badges(values: list[str]) -> dict[str, str]:
 
 
 def rev_suffix(revision: str | None, app_name: str) -> str:
-    """ms-billing-service--0000123 -> --0000123: the part that differs between an app's revisions."""
+    """billing-api--0000123 -> --0000123: the part that differs between an app's revisions."""
     revision = revision or "-"
     prefix = f"{app_name}--"
     return revision[len(app_name):] if app_name and revision.startswith(prefix) else revision

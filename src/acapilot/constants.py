@@ -16,9 +16,21 @@ SEVERITY = {"FAILED": 0, "UNKNOWN": 1, "STOPPED": 2, "REV-FAIL": 3, "UNHEALTHY":
             "DEPLOYING": 5, "IDLE": 6, "UP": 7, PENDING: 8}
 
 
-STYLE = {"UP": "bold #7ee787", "IDLE": "#4fb4ff", "DEPLOYING": "bold #b392f0",
-         "REV-FAIL": "bold #f0a45d", "UNHEALTHY": "bold #ffd866", "STOPPED": "#ff9e64",
-         "FAILED": "bold #ff6b6b", "UNKNOWN": "#8b949e", PENDING: "dim"}
+def status_styles() -> dict[str, str]:
+    """Status colours from branding, so [theme] can change them (defaults unchanged)."""
+    from . import branding as b
+    return {"UP": f"bold {b.C_OK}", "IDLE": b.C_KEY, "DEPLOYING": f"bold {b.C_DEPLOYING}",
+            "REV-FAIL": f"bold {b.C_LABEL}", "UNHEALTHY": f"bold {b.C_WARN}", "STOPPED": b.C_STOPPED,
+            "FAILED": f"bold {b.C_ALERT}", "UNKNOWN": b.C_MUTED, PENDING: "dim"}
+
+
+STYLE = status_styles()
+
+
+def rebuild_styles() -> None:
+    """Called by branding.apply_theme: update in place, so modules that imported STYLE see the new colours."""
+    STYLE.clear()
+    STYLE.update(status_styles())
 
 
 # A shape per status, so statuses read at a glance and without relying on colour.

@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible problem with ACAPILOT.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, access tokens, tenant or subscription IDs, private hostnames, or other
+        organization-specific information. Review logs and screenshots before attaching them.
+  - type: input
+    id: version
+    attributes:
+      label: ACAPILOT version
+      description: For example, the output of `acapilot --version`.
+      placeholder: 0.1.5
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - WSL
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the smallest set of steps that reproduces the issue.
+      placeholder: |
+        1. Start ACAPILOT with...
+        2. Select...
+        3. Press...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Include relevant output from `acapilot doctor` or error text after removing private details.
+    validations:
+      required: false

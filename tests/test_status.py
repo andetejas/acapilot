@@ -96,6 +96,6 @@ def test_restart_is_confirmed_by_new_ready_replicas_and_times_out(monkeypatch):
 
 def test_revision_suffix_drops_the_app_name():
     from acapilot.util import rev_suffix
-    assert rev_suffix("ms-billing-service--0000123", "ms-billing-service") == "--0000123"
-    assert rev_suffix("other--1", "ms-billing-service") == "other--1"
+    assert rev_suffix("billing-api--0000123", "billing-api") == "--0000123"
+    assert rev_suffix("other--1", "billing-api") == "other--1"
     assert rev_suffix("", "x") == "-"
