@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.7
+
 - **Metrics and changes (`m`):** CPU, memory, requests, latency, replicas and restarts from Azure Monitor as text
   charts for the last hour, 6 hours or 24 hours (`1` `2` `3`), plus the app's changes from the Azure activity log
   for 90 days: who updated, restarted, started or stopped it, when, and whether it worked.
@@ -246,5 +248,6 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
