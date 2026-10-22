@@ -77,6 +77,15 @@ def test_every_module_is_in_the_pyinstaller_spec():
     assert not missing, f"add to hiddenimports in acapilot.spec: {missing}"
 
 
+def test_portable_installer_stages_and_atomically_replaces_executable():
+    script = (ROOT / "scripts" / "install.ps1").read_text(encoding="ascii")
+    assert "Install-PortableExecutable" in script
+    assert "[IO.File]::Replace($staged, $destination, $backup)" in script
+    assert "catch [IO.IOException]" in script
+    assert "Close acapilot if it is open" in script
+    assert "The existing copy was left intact." in script
+
+
 FAKE_NUGET = r"""#!/usr/bin/env python3
 # Stand-in for nuget.exe: enforce NuGet's schema like `nuget pack`, then zip the staging folder.
 import os, re, sys, zipfile

@@ -121,7 +121,8 @@ If scripts are blocked by policy, do it by hand: rename `acapilot.X.Y.Z.nupkg` t
 If Windows refuses to start the exe ("blocked by your administrator"), AppLocker or Defender Application Control
 blocks programs in your profile; ask IT to allow it, or run acapilot from Python (`python -m acapilot`) where
 Python is permitted. Per-user copies upgrade by running `install.ps1 -Portable` from the next zip; `U` shows
-the download link.
+the download link. The installer stages and atomically replaces the executable; if Windows reports it is still in
+use, close acapilot and rerun the installer. A failed replacement leaves the existing copy intact.
 
 ### Setting it up for a team of 10-20
 

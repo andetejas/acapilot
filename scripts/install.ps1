@@ -105,6 +105,28 @@ function Set-UpdateSource([string]$folder) {
     return $config
 }
 
+function Install-PortableExecutable([string]$source, [string]$destination) {
+    $staged = Join-Path (Split-Path -Parent $destination) ('.acapilot-' + [guid]::NewGuid() + '.exe')
+    $backup = $destination + '.' + [guid]::NewGuid() + '.bak'
+    try {
+        Copy-Item -LiteralPath $source -Destination $staged
+
+        if (Test-Path -LiteralPath $destination) {
+            try {
+                # Replace atomically so a failed upgrade leaves the existing executable intact.
+                [IO.File]::Replace($staged, $destination, $backup)
+            } catch [IO.IOException] {
+                throw "Windows could not replace '$destination'. Close acapilot if it is open, check write access, and rerun the installer. The existing copy was left intact. Details: $($_.Exception.Message)"
+            }
+        } else {
+            [IO.File]::Move($staged, $destination)
+        }
+    } finally {
+        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-Portable($package) {
     $target = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'acapilot'
     Write-Step "Portable install into $target"
@@ -115,7 +137,8 @@ function Install-Portable($package) {
         $zip = Join-Path $tmp 'package.zip'
         Copy-Item -LiteralPath $package.File.FullName -Destination $zip
         Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
-        Copy-Item -LiteralPath (Join-Path (Join-Path $tmp 'tools') 'acapilot.exe') -Destination (Join-Path $target 'acapilot.exe') -Force
+        Install-PortableExecutable (Join-Path (Join-Path $tmp 'tools') 'acapilot.exe') `
+            (Join-Path $target 'acapilot.exe')
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
