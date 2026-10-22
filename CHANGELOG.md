@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.8
+
 - **No more boxes with `?` on Windows:** Consolas and Lucida Console (the Windows console and AVD fonts) cannot
   draw the thin block characters used for charts, button edges and scroll bars. A new `glyphs` setting
   (`auto` | `unicode` | `safe`, also `--glyphs`) draws only characters those fonts have: charts use `░▒▓█`,
@@ -257,6 +259,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
