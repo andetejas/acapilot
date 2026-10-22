@@ -11,7 +11,7 @@ from textual import work
 from textual.app import App, SystemCommand
 from textual.theme import Theme
 
-from .. import __version__, updates
+from .. import __version__, glyphs, updates
 from ..branding import (
     C_ALERT,
     C_BG,
@@ -89,9 +89,11 @@ class Acapilot(App):
 
     def __init__(self, az, env: str, subscriptions: list[str], refresh: int, parallel: int,
                  shell: str, mock: bool, exec_mode: str = "auto", config=None) -> None:
-        super().__init__()
         from ..config import Config
-        self.config = config or Config()
+        config = config or Config()
+        glyphs.configure(config.glyphs)   # before super().__init__, which picks the driver class
+        super().__init__()
+        self.config = config
         self.az, self.initial_env, self.subscription_filter = az, env, subscriptions
         self.refresh_secs, self.parallel, self.shell, self.mock = refresh, parallel, shell, mock
         self.exec_mode = exec_mode
@@ -105,6 +107,11 @@ class Acapilot(App):
         self.auth_expired = False    # set when Azure says the sign-in expired; shown in the status bar until L
         self._auth_banner_at = 0.0
         self.crash_log = None
+
+    def get_driver_class(self):
+        """In safe glyph mode, write look-alikes for characters Windows console fonts cannot draw (glyphs.py)."""
+        base = super().get_driver_class()
+        return glyphs.safe_driver(base) if glyphs.safe() else base
 
     def on_mount(self) -> None:
         self.register_theme(Theme(

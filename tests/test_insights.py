@@ -74,7 +74,7 @@ def test_pipelines_and_identities_get_ci_and_mi_badges():
     from acapilot.util import deployment_badges
     badges = deployment_badges(["pipeline (service principal 1a2b3c4d)", "managed identity id-deploy",
                                 "alex.lee@example.com"])
-    assert list(badges.values()) == ["CI", "MI", "AL"]
+    assert list(badges.values()) == ["CI", "MI", "Alex"]
 
 
 def test_activity_filter_targets_one_app_for_90_days():

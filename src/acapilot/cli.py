@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, branding, debug
+from . import __version__, branding, debug, glyphs
 from . import config as config_mod
 
 
@@ -23,6 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="where a shell opens: auto (new tab, else here), window, inline")
     p.add_argument("--logs", choices=("auto", "rest", "az"),
                    help="log source: auto (REST then az CLI), rest, or az")
+    p.add_argument("--glyphs", choices=("auto", "unicode", "safe"),
+                   help="chart and border characters: safe works in every Windows console font (auto: safe on Windows)")
     p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
     p.add_argument("--update-source", help="Chocolatey source (name or URL) of the internal feed to check for updates")
     p.add_argument("--no-update-check", action="store_true", help="do not look for a newer version at startup")
@@ -60,6 +62,8 @@ def resolve(args) -> config_mod.Config:
         cfg.exec_mode = args.exec_mode
     if args.logs is not None:
         cfg.logs = args.logs
+    if args.glyphs is not None:
+        cfg.glyphs = args.glyphs
     if args.ca_bundle is not None:
         cfg.ca_bundle = args.ca_bundle
     if args.update_source is not None:
@@ -93,6 +97,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.debug is not None:
         print(f"Debug log: {debug.enable(args.debug or None)}")
     cfg = resolve(args)
+    glyphs.configure(cfg.glyphs)
     if args.doctor:
         sys.exit(_doctor(args, cfg))
     branding.apply_theme(cfg.theme)

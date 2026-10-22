@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from . import __version__, updates
+from . import __version__, glyphs, updates
 from . import config as config_mod
 from .crash import crash_dir, redact
 
@@ -303,6 +303,7 @@ def run(cfg: config_mod.Config, config_path: str | None = None, make_client: Cal
     for check in Doctor(cfg, config_path, make_client=make_client).checks():
         results.append(check)
         mark, label, style = MARK[check.status]
+        mark = glyphs.text(mark)
         row = Table.grid(padding=(0, 1))
         row.add_column(width=7, no_wrap=True)
         row.add_column(width=24, no_wrap=True)

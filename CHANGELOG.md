@@ -6,6 +6,15 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **No more boxes with `?` on Windows:** Consolas and Lucida Console (the Windows console and AVD fonts) cannot
+  draw the thin block characters used for charts, button edges and scroll bars. A new `glyphs` setting
+  (`auto` | `unicode` | `safe`, also `--glyphs`) draws only characters those fonts have: charts use `░▒▓█`,
+  rounded corners become square, `✔` becomes `√`. `auto`, the default, is safe on Windows. Each replacement is one
+  cell wide, so columns stay aligned. `acapilot doctor` follows the same setting.
+- **BY shows a readable short name** instead of two initials: up to four letters of the first name (`Alex`,
+  `Sam`), with the surname initial when two people share it (`AleL`, `AleK`). Pipelines stay `CI`, managed
+  identities `MI`.
+
 ## 0.1.7
 
 - **Metrics and changes (`m`):** CPU, memory, requests, latency, replicas and restarts from Azure Monitor as text

@@ -51,6 +51,7 @@ class Config:
     check_updates: bool = True
     status_refresh: int = 300
     update_source: str = ""
+    glyphs: str = "auto"
     theme: dict = field(default_factory=dict)
     path: str = ""
     note: str = ""
@@ -63,8 +64,9 @@ class Config:
 
 KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
-              "status_refresh": int, "update_source": str, "theme": dict}
-CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "az")}
+              "status_refresh": int, "update_source": str, "glyphs": str, "theme": dict}
+CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "az"),
+           "glyphs": ("auto", "unicode", "safe")}
 
 
 def _as_list(value) -> list:
@@ -164,6 +166,8 @@ def load(path: str | None = None) -> Config:
     cfg.check_updates = get("check_updates", _as_bool, cfg.check_updates)
     cfg.status_refresh = max(60, get("status_refresh", int, cfg.status_refresh))
     cfg.update_source = get("update_source", str, cfg.update_source)
+    cfg.glyphs = get("glyphs", str, cfg.glyphs)
+    cfg.glyphs = cfg.glyphs if cfg.glyphs in CHOICES["glyphs"] else "auto"
     if not isinstance(data.get("theme", {}), dict):
         data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
@@ -189,6 +193,9 @@ status_refresh = 300
 check_updates = true
 # Chocolatey source name or URL of the internal feed; empty uses your configured sources.
 update_source = ""
+# Characters for charts, buttons and scroll bars. "safe" uses only what Consolas / Lucida Console can draw
+# (no boxes with question marks); auto = safe on Windows, unicode elsewhere.
+glyphs = "auto"          # auto | unicode | safe
 
 [theme]
 # Any colour can be changed. Keys: label value key action scope alert ok border warn deploying stopped muted

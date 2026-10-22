@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import glyphs
 from .evidence import parse_time
 from .util import IST
 
@@ -24,7 +25,7 @@ METRICS = (
 )
 METRIC_NAMES = ",".join(m[1] for m in METRICS)
 WINDOWS = {"1h": ("PT1H", "PT1M"), "6h": ("PT6H", "PT5M"), "24h": ("P1D", "PT15M")}
-BARS = "▁▂▃▄▅▆▇█"
+BARS = glyphs.SPARK_UNICODE   # safe mode (Windows console fonts) uses glyphs.SPARK_SAFE
 
 
 @dataclass
@@ -86,8 +87,11 @@ def parse_metrics(document: dict) -> dict[str, Series]:
     return out
 
 
-def sparkline(values: list[float | None], width: int = 30) -> str:
-    """Values -> '▁▂▅█' text chart, resampled to `width` cells; gaps (no data) are spaces."""
+def sparkline(values: list[float | None], width: int = 30, bars: str | None = None) -> str:
+    """Values -> '▁▂▅█' text chart, resampled to `width` cells; gaps (no data) are spaces.
+
+    `bars` defaults to what the terminal can draw: eighth blocks, or ░▒▓█ in safe mode (see glyphs.py)."""
+    bars = bars or glyphs.spark_bars()
     if not values or width <= 0:
         return ""
     if len(values) > width:   # keep the peak of each bucket, so short spikes stay visible
@@ -107,9 +111,9 @@ def sparkline(values: list[float | None], width: int = 30) -> str:
         if v is None:
             out.append(" ")
         elif span == 0:
-            out.append(BARS[0] if high == 0 else BARS[3])
+            out.append(bars[0] if high == 0 else bars[(len(bars) - 1) // 2])
         else:
-            out.append(BARS[min(len(BARS) - 1, int((v - low) / span * (len(BARS) - 1) + 0.5))])
+            out.append(bars[min(len(bars) - 1, int((v - low) / span * (len(bars) - 1) + 0.5))])
     return "".join(out)
 
 

@@ -67,8 +67,13 @@ def image_tag(image: str | None, app_name: str = "") -> str:
     return short
 
 
+BADGE_LEN = 4
+
+
 def deployment_badges(values: list[str]) -> dict[str, str]:
-    """Create short, collision-aware list labels without exposing full identities in the table."""
+    """Short, readable labels for the BY column: up to four letters of the first name ("Alex", "Sam"), CI for
+    pipelines, MI for managed identities. Two different people with the same label get the surname initial
+    ("AleL", "AleK"), then two surname letters, then a number. The full value stays in the preview."""
     tokens_by_value: dict[str, list[str]] = {}
     for value in values:
         text = (value or "").strip()
@@ -86,40 +91,50 @@ def deployment_badges(values: list[str]) -> dict[str, str]:
                 tokens.pop(0)
             tokens_by_value[value] = tokens
 
-    bases: dict[str, list[str]] = {}
+    def word(token: str, size: int) -> str:
+        return token[:size].capitalize() if token else ""
+
+    def candidates(tokens: list[str]) -> list[str]:
+        first, last = tokens[0], tokens[-1] if len(tokens) > 1 else ""
+        out = [word(first, BADGE_LEN)]
+        if last:
+            out += [word(first, BADGE_LEN - 1) + last[0].upper(),
+                    word(first, BADGE_LEN - 2) + last[:2].capitalize()]
+        return out
+
+    groups: dict[str, list[str]] = {}
     for value, tokens in tokens_by_value.items():
         if not tokens:
             base = "-"
-        elif len(tokens) == 1:
-            base = tokens[0][:2].upper()
+        elif tokens in (["CI"], ["MI"]):
+            base = tokens[0]
         else:
-            base = "".join(token[0] for token in (tokens[0], tokens[-1])).upper()
-        names = bases.setdefault(base, [])
+            base = candidates(tokens)[0]
+        names = groups.setdefault(base, [])
         if value not in names:
             names.append(value)
 
     badges: dict[str, str] = {}
-    for base, names in bases.items():
+    taken = {base for base, names in groups.items() if len(names) == 1 or base in ("-", "CI", "MI")}
+    for base, names in groups.items():
         if len(names) == 1 or base in ("-", "CI", "MI"):
             badges.update((name, base) for name in names)
             continue
-        used: set[str] = set()
+        # Same label, different people: the same person always gets the same label, whatever else is listed.
+        same_person: dict[str, str] = {}
         for name in sorted(names):
-            tokens = tokens_by_value[name]
-            surname = tokens[-1] if len(tokens) > 1 else (tokens[0] if tokens else "")
-            badge = base
-            for index in range(1, len(surname)):
-                candidate = base + surname[index].upper()
-                if candidate not in used:
-                    badge = candidate
-                    break
-            else:
-                suffix = 2
-                while f"{base}{suffix}" in used:
+            person = " ".join(tokens_by_value[name]).lower()
+            if person in same_person:
+                badges[name] = same_person[person]
+                continue
+            badge = next((c for c in candidates(tokens_by_value[name])[1:] if c not in taken), "")
+            if not badge:
+                prefix, suffix = word(tokens_by_value[name][0], BADGE_LEN - 1), 2
+                while f"{prefix}{suffix}" in taken:
                     suffix += 1
-                badge = f"{base}{suffix}"
-            used.add(badge)
-            badges[name] = badge
+                badge = f"{prefix}{suffix}"
+            taken.add(badge)
+            same_person[person] = badges[name] = badge
     return badges
 
 

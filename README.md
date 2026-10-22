@@ -374,9 +374,17 @@ read_only = ["*prd*", "*prod*"]           # environments where restarts, shells 
 check_updates = true                     # look for a new version at startup
 update_source = 'C:\packages\acapilot'   # single quotes keep the backslashes
 ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate store is used by default
+glyphs = "auto"                          # auto | unicode | safe (see below)
 ```
 
 Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`.
+
+**Characters (`glyphs`):** Consolas and Lucida Console, the usual fonts in the Windows console and on Azure Virtual
+Desktop, cannot draw the thin block characters used for charts, button edges and scroll bars; they show as boxes
+with a question mark. With `glyphs = "safe"` acapilot draws only characters those fonts have (charts use `░▒▓█`,
+rounded corners become square, `✔` becomes `√`). `auto`, the default, is safe on Windows and full Unicode
+elsewhere. If your terminal font has them (Windows Terminal with Cascadia Mono), `glyphs = "unicode"` gives finer
+charts.
 
 **Colours:** every colour can be changed in a `[theme]` table, for example `ok = "#00ff7f"` or `background = "#0b0e14"`.
 Keys: `label value key action scope alert ok border warn deploying stopped muted app system background surface
@@ -390,6 +398,7 @@ acapilot [options]
       --parallel N            Concurrent Azure calls (default 4, maximum 32)
       --logs auto|rest|az     Log source
       --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
+      --glyphs auto|unicode|safe  Characters for charts and borders (safe: Windows console fonts)
       --exec auto|window|inline
       --shell COMMAND         Shell command for container exec
       --update-source SOURCE  Chocolatey source (name, URL or folder) to check for updates
@@ -412,13 +421,15 @@ available to the app or Azure CLI, run `acapilot export-ca`, set the printed PEM
 point acapilot at an IT-provided PEM with `--ca-bundle`, `ca_bundle` or `ACAPILOT_CA_BUNDLE`
 (`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification.
 
-**Deployment attribution:** the `BY` column shows initials of who deployed each app. It reads the app's
+**Deployment attribution:** the `BY` column shows a short name for who deployed each app:
+up to four letters of the first name (`Alex`, `Sam`), with the surname initial when two people share it (`AleL`,
+`AleK`). It reads the app's
 `deployedBy` resource tag first. Apps without the tag are filled in gradually from the Azure activity log (one app
 every few seconds, only for apps on screen, paused while Azure throttles): the newest successful update's caller.
 Pipelines show `CI` and managed identities `MI`, because Azure records the pipeline's service principal, not the
 person who started it; to show the person, let the pipeline set the tag, for example
 `--tags deployedBy=$(Build.RequestedForEmail)` in Azure DevOps or `deployedBy=${{ github.actor }}` in GitHub Actions.
-The list shows initials only; the preview shows the full value and where it came from.
+The list shows the short name only; the preview shows the full value and where it came from.
 
 ## Updating
 
@@ -500,6 +511,7 @@ expectations. Bug reports and feature ideas can be submitted with the repository
 | acapilot closed with "unexpected error" | Attach the crash log it names (in `~\.acapilot\crash\`) to an issue |
 | "Azure is throttling requests" | Real HTTP 429 from Azure. acapilot slows down on its own; raise `status_refresh` or lower `parallel` if it persists |
 | Logs fail with a certificate error | Check that the AVD trusts its corporate proxy CA, then run `acapilot --doctor`. If it is not deployed to the OS trust store, ask IT to install it or configure an approved PEM file with `ca_bundle`; certificate checks stay enabled. |
+| Boxes with `?` in charts, buttons or scroll bars | The terminal font lacks those characters. Set `glyphs = "safe"` (the default on Windows), or use Windows Terminal with Cascadia Mono |
 | `U` says no package was found | Check `update_source` points at the folder with the new `.nupkg`; `U` tells you which source it checked |
 | `U` does nothing on a 0.9.x build | Run `install.ps1` from the 0.1.0 zip once (see [Updating](#updating)) |
 | Something else | Run `acapilot --debug` and attach the log to an [issue](https://github.com/andetejas/acapilot/issues) — it has no secrets, but check before posting |

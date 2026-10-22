@@ -63,7 +63,7 @@ def test_status_symbols_tags_and_dates():
     assert "ago · 22 Sep 11:14" in text, "relative age first, then the IST time"
     badges = deployment_badges(["alex.lee@example.com", "alex.lee@example.com", "GitHub Actions",
                                "managed identity"])
-    assert badges["alex.lee@example.com"] == "AL"
+    assert badges["alex.lee@example.com"] == "Alex"
     assert badges["GitHub Actions"] == "CI" and badges["managed identity"] == "MI"
 
 
@@ -164,3 +164,14 @@ def test_list_falls_back_when_azure_rejects_the_environment_join():
             assert az.queries[:2] == [APPS_QUERY, APPS_QUERY_BASIC]
             assert app.screen.query_one("#apps", DataTable).row_count == 18
     run(scenario)
+
+
+def test_deployed_by_badges_are_three_or_four_readable_letters():
+    badges = deployment_badges(["alex.lee@example.com", "Alex.Lee@example.com", "alex.king@example.com",
+                                "sam.rivera@example.com", "tejas.ande@example.com", "z.alex.long@example.com",
+                                "pipeline (service principal 4b427351)", "managed identity id-deploy", ""])
+    assert badges["sam.rivera@example.com"] == "Sam" and badges["tejas.ande@example.com"] == "Teja"
+    assert badges["alex.lee@example.com"] == badges["Alex.Lee@example.com"] == "AleL", "same person, same label"
+    assert badges["alex.king@example.com"] == "AleK" and badges["z.alex.long@example.com"] == "AlLo"
+    assert badges["pipeline (service principal 4b427351)"] == "CI" and badges[""] == "-"
+    assert all(len(b) <= 4 for b in badges.values())

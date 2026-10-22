@@ -28,6 +28,7 @@ a = Analysis(
         "acapilot",
         "acapilot.cli",
         "acapilot.ca_bundle",
+        "acapilot.glyphs",
         "acapilot.azure",
         "acapilot.backend",
         "acapilot.config",
