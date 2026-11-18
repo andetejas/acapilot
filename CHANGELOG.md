@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.13
+
 - **Log viewer:** `/` searches the log (plain text, or `re:pattern` for a regular expression) and highlights every match;
   `n` / `N` jump to the next / previous match and the status line shows "match 3/17"; `&text` keeps only matching
   lines. A bad regular expression is explained instead of failing.
@@ -330,6 +332,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
