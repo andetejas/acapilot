@@ -37,3 +37,9 @@ python -m ruff check src tests
 
 Use the Bug report or Feature request form in GitHub Issues. Remove credentials, tenant or subscription IDs,
 private hostnames, and other organization-specific information before including logs or screenshots.
+
+## Screen snapshots
+
+`tests/test_snapshots.py` compares SVG screenshots of the main screens at 120x36 and 180x46. They run only on Linux with
+Python 3.13 (other systems draw text differently) and set `ACAPILOT_STATIC=1` so animations stop and the clock is fixed.
+After an intended UI change run `pytest tests/test_snapshots.py --snapshot-update` and review the SVG diff in the PR.

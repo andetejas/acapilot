@@ -14,18 +14,21 @@ from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Input, Static
 
 from .. import __version__ as VERSION
-from .. import insights, inventory_cache
+from .. import insights, inventory_cache, viewstate
 from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilient
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
 from ..models import AppInfo
 from ..util import _p, clip, deployed_text, deployment_badges, image_tag, now_ist, rev_suffix, short_image
-from .chrome import K9sScreen
+from .chrome import CommandSuggester, K9sScreen
+from .columns import visible_columns
+from .commands import APP_VERBS, match_apps, parse
 from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
+from .freshness import ago, spinner
 from .insights import InsightsScreen
 from .modals import ConfirmScreen, ContextScreen, FilterScreen, HelpScreen
 from .restart import expire_restart, fail_restart, observe_restart, prepare_restart
@@ -39,10 +42,8 @@ PROBLEMS = "problems"
 class AppsScreen(K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
-    HINTS = (("enter", "Open"), ("w", "Why?"), ("c", "Compare"), ("m", "Metrics"), ("l", "Logs"), ("d", "Describe"),
-             ("R", "Restart"), ("/", "Search"),
-             ("f", "Filters"), ("e", "Environment"), ("p", "Problems"), ("g", "Subscriptions"), ("v", "Preview"),
-             ("U", "Upgrade"), ("q", "Quit"))
+    HINTS = (("enter", "Open"), ("w", "Why?"), ("l", "Logs"), ("m", "Metrics"), ("/", "Search"), ("f", "Filters"))
+    HELP_SECTION = "Apps list"
     BINDINGS = [
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
@@ -68,10 +69,17 @@ class AppsScreen(K9sScreen):
         Binding("S", "reverse_sort", "Reverse sort", show=False),
         Binding("escape", "clear_filter", "Clear", show=False),
         Binding("colon", "command", "Command", show=False),
+        Binding("tab", "complete_command", "Complete", show=False, priority=True),
         Binding("question_mark", "help", "Help", show=False),
+        Binding("n", "notifications", "Notifications", show=False),
         Binding("q", "app.quit", "Quit"),
         *[Binding(str(i), f"env_slot({i})", "", show=False) for i in range(10)],
     ]
+
+    _loaded_at = 0.0         # time.monotonic() of the last finished refresh, for "updated 12s ago"
+    _spin = 0                # spinner frame, advanced by the footer's 1 s tick
+    _resize_timer = None     # debounce for the width-dependent columns
+    _detail_width: int | None = None
 
     def __init__(self, env_filter: str = "") -> None:
         super().__init__()
@@ -127,6 +135,7 @@ class AppsScreen(K9sScreen):
         yield from self.footer()
 
     def on_mount(self) -> None:
+        self._view_start()
         table = self.query_one("#apps", DataTable)
         self._ensure_columns()
         table.focus()
@@ -255,7 +264,7 @@ class AppsScreen(K9sScreen):
         generation = self._generation
         self._busy_since = time.monotonic()
         call(self.app._pet_react, "working", 60.0)
-        call(self._set_status_message, "loading container apps…")
+        call(self._set_status_message, self._first_load_text() or "refreshing from Azure...")
         try:
             if not self.app.mock:
                 identity_key = getattr(az, "identity_key", lambda: "-")()
@@ -352,9 +361,14 @@ class AppsScreen(K9sScreen):
             self.env_hint = ""
         self._sync_table()
         self._refresh_list_chrome()
+        self._view_apps_loaded()
 
     def _set_cached_apps(self, apps: list[AppInfo], saved_at: float) -> None:
-        self._set_apps(apps)
+        self._from_cache = True
+        try:
+            self._set_apps(apps)
+        finally:
+            self._from_cache = False
         age_seconds = max(0, int(time.time() - saved_at))
         self._set_status_message(f"showing saved app list from {age_seconds // 60}m ago · refreshing from Azure…")
 
@@ -404,6 +418,7 @@ class AppsScreen(K9sScreen):
 
     def _loaded(self, seconds: float = 0.0) -> None:
         self._busy_since = 0.0
+        self._loaded_at = time.monotonic()
         self._drain_updates()
         self.pending = 0
         self.last_loaded = now_ist().strftime("%H:%M:%S IST")
@@ -464,10 +479,23 @@ class AppsScreen(K9sScreen):
                 "name": a.name, "replicas": PENDING if a.replicas is None else str(a.replicas),
                 "image": tag, "deployed": deployed, "deployer": deployer, "detail": detail}
 
+    def _screen_width(self) -> int:
+        return self.size.width or self.app.size.width or 160
+
+    def _detail_room(self, wanted: tuple[str, ...]) -> int | None:
+        """Width for NOTE: whatever the other visible columns leave free (None: size to the content)."""
+        width = self._screen_width()
+        fixed = sum((w or 0) + 2 for _, key, w in COLUMNS if key in wanted and key != "detail")
+        room = width - fixed - 2 - 2 - 2   # cell padding of NOTE, frame border, scroll bar
+        return max(12, room) if "detail" in wanted and room > 0 else None
+
     def _ensure_columns(self) -> bool:
-        """Show ENVIRONMENT only when several environments are listed. True when the columns changed."""
-        wanted = tuple(key for _, key, _ in COLUMNS if not (key == "env" and self.env_choice))
-        if wanted == self._columns:
+        """Columns by terminal width (see columns.visible_columns); ENVIRONMENT is hidden while one environment is
+        selected. NOTE takes the freed space. True when the columns changed."""
+        override = getattr(getattr(self.app, "config", None), "columns", None)
+        wanted = visible_columns(self._screen_width(), bool(self.env_choice), override or None)
+        detail = self._detail_room(wanted)
+        if wanted == self._columns and detail == self._detail_width:
             return False
         if self.sort_column and self.sort_column not in wanted:
             self.sort_column = None
@@ -475,9 +503,22 @@ class AppsScreen(K9sScreen):
         table.clear(columns=True)
         for label, key, width in COLUMNS:
             if key in wanted:
-                table.add_column(label, key=key, width=width)
-        self._columns = wanted
+                table.add_column(label, key=key, width=detail if key == "detail" else width)
+        self._columns, self._detail_width = wanted, detail
         return True
+
+    def on_resize(self) -> None:
+        """Debounced: a drag fires many resize events; the columns are rebuilt once, 150 ms after the last."""
+        if self._resize_timer is not None:
+            self._resize_timer.stop()
+        self._resize_timer = self.set_timer(0.15, self._after_resize)
+
+    def _after_resize(self) -> None:
+        self._resize_timer = None
+        before = (self._columns, self._detail_width)
+        self._sync_table()
+        if before != (self._columns, self._detail_width):
+            self._refresh_list_chrome()
 
     def _sort_value(self, column: str, value):
         text = str(value).strip()
@@ -587,6 +628,11 @@ class AppsScreen(K9sScreen):
             return
         box.display = self.show_preview
         app = self.by_id.get(self._selected_id() or "")
+        waiting = self._first_load_text()
+        if waiting:
+            box.display = True
+            box.update(Text(waiting, style="dim"))
+            return
         if not self.show_preview or app is None:
             box.update("")
             return
@@ -877,6 +923,32 @@ class AppsScreen(K9sScreen):
     def _set_status_message(self, msg: str) -> None:
         self.query_one("#statusbar", Static).update(Text(msg, style="dim"))
 
+    def _first_load_text(self) -> str:
+        """Shown instead of an empty table while the very first read (no saved list) is running."""
+        if self._busy_since and not self.all_apps:
+            return f"{spinner(self._spin)} Reading apps from Azure... (esc cancels)"
+        return ""
+
+    def footer_tick(self) -> None:
+        """Called by the footer's 1 s tick: keeps 'updated 12s ago' and the spinner current."""
+        self._spin += 1
+        if self.app.screen is self and (self._busy_since or self.pending or self._loaded_at):
+            self._update_statusbar()
+            if self._first_load_text():
+                self._update_preview()
+
+    def _cancel_first_load(self) -> None:
+        """Esc during the first read: stop waiting for it. The thread cannot be killed; its result is ignored."""
+        self._generation += 1
+        self._busy_since = 0.0
+        self.pending = 0
+        self._updates.clear()
+        for group in ("apps", "status"):
+            self.workers.cancel_group(self, group)
+        self._last_load = time.monotonic()
+        self._set_status_message("Cancelled. The list is read again at the next refresh.")
+        self._update_preview()
+
     def _update_statusbar(self) -> None:
         scope = list(self._visible())
         counts: dict[str, int] = {}
@@ -904,10 +976,16 @@ class AppsScreen(K9sScreen):
             bar.append(f" ⚠ {n} subscription{'s' if n != 1 else ''} failed ", style=f"bold black on {C_WARN}")
             bar.append("  ")
         info = []
-        if self.pending:
-            info.append(f"checking {self.pending} app(s)…")
-        elif self.last_loaded:
-            info.append(f"updated {self.last_loaded}")
+        busy = bool(self._busy_since or self.pending)
+        first = self._first_load_text()
+        if first:
+            info.append(first)
+        elif self.pending:
+            info.append(f"{spinner(self._spin)} checking {self.pending} app(s)...")
+        elif busy:
+            info.append(f"{spinner(self._spin)} reading from Azure...")
+        if self._loaded_at and not first:
+            info.append(f"updated {ago(time.monotonic() - self._loaded_at)}")
         if any(a.stale for a in scope):
             info.append("some status is cached or older")
         if self.sort_column:
@@ -961,15 +1039,81 @@ class AppsScreen(K9sScreen):
         self.query_one("#apps", DataTable).focus()
 
     def action_clear_filter(self) -> None:
+        if (self._first_load_text() and not self.command_mode and not self.query_text
+                and not self.query_one("#filter", Input).value):
+            self._cancel_first_load()
+            return
         self.command_mode = False
         box = self.query_one("#filter", Input)
+        box.suggester = None
         box.value, box.placeholder = "", "search apps…  (/)"
         self.query_text = ""
         self._rebuild()
         self.query_one("#apps", DataTable).focus()
 
+    # ---- remembered view (view-state.json) ------------------------------------------------------------------
+    VIEW_SAVE_EVERY = 1.0    # seconds: changes are written at most this often
+
+    def _view_path(self) -> str | None:
+        return getattr(self.app, "view_state_path", None)
+
+    def _view_start(self) -> None:
+        """Restore the saved view (unless --fresh / remember_view = false) and start the debounced saver."""
+        self._view_restore_id = ""
+        self._view_ready = False         # set once the first app list is in, so a half-started view is not saved
+        self._view_saved: dict | None = None
+        self._from_cache = False
+        if not getattr(self.app.config, "remember_view", True):
+            return
+        saved = viewstate.load(self._view_path())
+        self._view_saved = dict(saved)
+        if "env" in saved and not getattr(self.app.config, "env_forced", False):
+            self.env_hint = saved["env"].lower()
+        self.status_filter = saved.get("status", self.status_filter)
+        if saved.get("sort") in {key for _, key, _ in COLUMNS}:
+            self.sort_column, self.sort_reverse = saved["sort"], bool(saved.get("reverse", False))
+        self.show_preview = saved.get("preview", self.show_preview)
+        if "wrap" in saved:
+            self.app.view_wrap = saved["wrap"]
+        self._view_restore_id = saved.get("app_id", "")
+        self.set_interval(self.VIEW_SAVE_EVERY, self._view_save)
+
+    def _view_apps_loaded(self) -> None:
+        self._view_ready = True
+        if not self._view_restore_id:
+            return
+        table = self.query_one("#apps", DataTable)
+        wanted = self._view_restore_id
+        if wanted in table.rows:
+            table.move_cursor(row=table.get_row_index(wanted))
+            self._view_restore_id = ""
+        elif not self._from_cache:
+            self._view_restore_id = ""   # the app is gone: keep the default cursor
+
+    def _view_snapshot(self) -> dict:
+        return {"env": self.env_choice, "status": self.status_filter, "sort": self.sort_column or "",
+                "reverse": self.sort_reverse, "preview": self.show_preview,
+                "wrap": bool(getattr(self.app, "view_wrap", False)),
+                "app_id": self._view_restore_id or self._selected_id() or ""}
+
+    def _view_save(self) -> None:
+        if not self._view_ready or not getattr(self.app.config, "remember_view", True):
+            return
+        view = self._view_snapshot()
+        if view != self._view_saved and viewstate.save(view, self._view_path()):
+            self._view_saved = view
+
+    def on_unmount(self) -> None:
+        try:
+            self._view_save()
+        except Exception:
+            pass
+
+    def action_notifications(self) -> None:
+        self.app.show_notifications()
+
     def action_help(self) -> None:
-        self.app.push_screen(HelpScreen())
+        self.app.push_screen(HelpScreen(section=self.HELP_SECTION))
 
     def action_context(self) -> None:
         """Choose a subscription without leaving the TUI."""
@@ -1016,43 +1160,92 @@ class AppsScreen(K9sScreen):
     def action_command(self) -> None:
         self.command_mode = True
         box = self.query_one("#filter", Input)
-        box.placeholder = ":sub <name> · environment · all · problems · help · quit   (enter runs, esc cancels)"
+        box.placeholder = ("logs|why|metrics|describe|compare <app> · env <x> · sub <x> · problems · all · help · quit"
+                           "   (tab completes, enter runs, esc cancels)")
+        box.suggester = CommandSuggester(self._command_names)
         box.value = ""
         box.focus()
 
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action == "complete_command":
+            return self.command_mode   # tab keeps its normal meaning outside the command line
+        return True
+
+    def action_complete_command(self) -> None:
+        self.query_one("#filter", Input).action_cursor_right()   # accepts the suggestion shown in grey
+
     def _run_command(self, raw: str) -> None:
-        cmd = raw.lstrip(":").strip().lower()
-        if cmd in ("q", "quit", "exit"):
+        cmd = parse(raw)
+        verb, arg = cmd.verb, cmd.args
+        low = arg.lower()
+        if verb == "quit":
             self.app.exit()
-        elif cmd in ("?", "h", "help"):
+        elif verb == "help":
             self.action_help()
-        elif cmd in ("all", "apps", "*"):
+        elif verb == "all":
             self.env_choice = ""
             self.status_filter = self.type_filter = self.region_filter = ""
-        elif cmd in ("problems", "bad", "issues"):
+        elif verb == "problems":
             self.problems_only = True
-        elif cmd in ("up", "ok"):
+        elif verb == "up":
             self.problems_only = False
-        elif cmd in ("sub", "subscription"):
-            self.action_context()
-            return
-        elif cmd.startswith(("sub ", "subscription ")):
-            query = cmd.split(" ", 1)[1].strip()
+        elif verb == "sub":
+            if not low:
+                self.action_context()
+                return
             match = next((sub_id for sub_id, name in self.app.sub_names.items()
-                          if query in sub_id.lower() or query in name.lower()), "")
+                          if low in sub_id.lower() or low in name.lower()), "")
             if not match:
-                self.app.notify(f"No subscription matches '{query}'", severity="warning")
+                self.app.notify(f"No subscription matches '{low}'", severity="warning")
             else:
                 self.app.subscription_filter = [match]
                 self.sub_ids = None
                 self.load()
-        elif cmd:
-            match = next((e for e in self.envs if cmd in e.lower()), "")
+        elif verb in APP_VERBS:
+            self._command_app_verb(verb, arg)
+            return
+        elif verb == "env" and not low:
+            self.env_choice = ""
+        elif verb or low:
+            query = low
+            match = next((e for e in self.envs if query in e.lower()), "")
             if not match:
-                self.app.notify(f"No environment matches '{cmd}'", severity="warning")
+                self.app.notify(f"No environment matches '{query}'", severity="warning")
             self.env_choice = match
         self._rebuild()
         self.fetch_statuses()
+
+    def _command_names(self) -> list[str]:
+        pool = [a for a in self.all_apps if not self.env_choice or a.env == self.env_choice] or self.all_apps
+        return sorted({a.name for a in pool})
+
+    def _command_app_verb(self, verb: str, query: str) -> None:
+        """':logs billing' and friends: substring match on the app name; no name means the selected row."""
+        if not query:
+            target = self._selected()
+        else:
+            found, ambiguous = match_apps(query, self._command_names())
+            if not found:
+                self.app.notify(f"No app matches '{query}'", severity="warning")
+                return
+            if ambiguous:
+                self.app.notify(f"'{query}' matches several apps: {', '.join(found)}. Type more of the name.",
+                                severity="warning", timeout=6)
+                return
+            pool = [a for a in self.all_apps if a.name == found[0]]
+            target = next((a for a in pool if not self.env_choice or a.env == self.env_choice), pool[0])
+        if target is None:
+            return
+        if verb == "logs":
+            self.app.first_replica_then(target, "logs")
+        elif verb == "why":
+            self.app.push_screen(DiagnoseScreen(target))
+        elif verb == "metrics":
+            self.app.push_screen(InsightsScreen(target))
+        elif verb == "describe":
+            self.app.push_screen(DescribeScreen(target))
+        elif verb == "compare":
+            start_compare(self.app, target, self.all_apps)
 
     def action_cycle_env(self) -> None:
         options = [""] + self.envs

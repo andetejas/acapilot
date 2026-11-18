@@ -53,8 +53,9 @@ def _scale_rule(rule: dict) -> tuple[str, str, str, str]:
 class DescribeScreen(K9sScreen):
     HINTS = (("1-7", "Switch tab"), ("s", "Show/hide secrets"), ("y", "Copy value"),
              ("r", "Refresh"), ("esc", "Back"))
+    HELP_SECTION = "Describe"
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("s", "reveal", "Show/hide secrets", priority=True),
         Binding("y", "copy_value", "Copy value", priority=True),
         Binding("r", "reload", "Refresh", priority=True),
@@ -111,7 +112,9 @@ class DescribeScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(["apps", self.target.env, self.target.name, "describe"])
         self.set_frame("describe", self.target.name)
-        self._crumbs("loading app configuration…")
+        for box in ("#ov", "#svc", "#scale_info"):
+            self.query_one(box, Static).update(Text("reading...", style="dim"))
+        self._crumbs("reading app configuration... (esc cancels)")
         self.load()
 
     @property
@@ -141,9 +144,9 @@ class DescribeScreen(K9sScreen):
         try:
             data = self.app.az.app(self.target.id)
         except Exception as exc:
-            self.app.call_from_thread(self._crumbs, f"could not load app: {exc}")
+            self.call_ui(self._crumbs, f"could not load app: {exc}")
             return
-        self.app.call_from_thread(self._fill, data)
+        self.call_ui(self._fill, data)
 
     # ---- filling tabs
     def _fill(self, data: dict) -> None:
@@ -393,7 +396,7 @@ class DescribeScreen(K9sScreen):
         except Exception as exc:
             hint = " (needs Microsoft.App/containerApps/listSecrets/action, e.g. Contributor)" \
                 if "403" in str(exc) or "Authorization" in str(exc) else ""
-            self.app.call_from_thread(self.app.notify, f"Could not read secrets: {exc}{hint}",
+            self.call_ui(self.app.notify, f"Could not read secrets: {exc}{hint}",
                                       severity="error", timeout=15)
             return
 
@@ -401,7 +404,7 @@ class DescribeScreen(K9sScreen):
             self.secret_values = values
             self._fill_env_and_secrets()
             self._crumbs()
-        self.app.call_from_thread(apply)
+        self.call_ui(apply)
 
     def on_unmount(self) -> None:
         self.secret_values = None  # never keep secret values around after leaving the screen

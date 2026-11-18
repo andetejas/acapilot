@@ -23,8 +23,9 @@ from .chrome import K9sScreen
 
 class LogScreen(K9sScreen):
     AUTO_FOCUS = "#log"
-    HINTS = (("drag+ctrl-c", "Copy selection"), ("y", "Copy all"), ("m", "Mark"), ("a", "App/System"),
-             ("e", "Errors only"), ("w", "Wrap"), ("f", "Follow"), ("c", "Clear"), ("esc", "Back"))
+    HINTS = (("f", "Follow"), ("e", "Errors only"), ("a", "App/System"), ("y", "Copy all"), ("w", "Wrap"),
+             ("esc", "Back"))
+    HELP_SECTION = "Logs"
     SOURCES = ("all", "app", "system")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Back"),
@@ -75,6 +76,8 @@ class LogScreen(K9sScreen):
         self.set_frame("logs", self.cname)
         self._update_crumbs()
         self.set_interval(0.1, self._drain)
+        if getattr(self.app, "view_wrap", False):
+            self.action_wrap()   # the remembered wrap setting
         self.stream()
         if hasattr(self.app.az, "system_stream"):
             self.stream_system()
@@ -300,6 +303,7 @@ class LogScreen(K9sScreen):
 
     def action_wrap(self) -> None:
         self.wrapped = not self.wrapped
+        self.app.remember_wrap(self.wrapped)
         log, wrapped = self.query_one("#log", Log), self.query_one("#wrapped", RichLog)
         log.display, wrapped.display = not self.wrapped, self.wrapped
         self._rerender()   # only the visible view is kept up to date while streaming

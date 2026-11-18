@@ -22,8 +22,9 @@ KIND_STYLE = {"user": "", "pipeline": C_KEY, "identity": C_SCOPE, "unknown": "di
 class InsightsScreen(K9sScreen):
     AUTO_FOCUS = "#changes"
     HINTS = (("1", "1 hour"), ("2", "6 hours"), ("3", "24 hours"), ("r", "Refresh"), ("esc", "Back"))
+    HELP_SECTION = "Metrics"
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("1", "window('1h')", "1h"),
         Binding("2", "window('6h')", "6h"),
         Binding("3", "window('24h')", "24h"),
@@ -55,9 +56,10 @@ class InsightsScreen(K9sScreen):
         table = self.query_one("#changes", DataTable)
         for label, width in (("WHEN", 18), ("WHO", 44), ("WHAT", 24), ("RESULT", 10)):
             table.add_column(label, width=width)
+        table.add_row("", Text("reading...", style="dim"), "", "")
         self.set_crumbs(self.CRUMBS)
         self._frame()
-        self.query_one("#charts", Static).update(Text("reading metrics…", style="dim"))
+        self.query_one("#charts", Static).update(Text("reading... metrics (esc cancels)", style="dim"))
         self.refresh_chrome()
         self.load(True)
 
@@ -74,7 +76,7 @@ class InsightsScreen(K9sScreen):
 
     @work(thread=True, exclusive=True, group="insights-screen", exit_on_error=False)
     def load(self, with_activity: bool = False) -> None:
-        az, call, window = self.app.az, self.app.call_from_thread, self.window
+        az, call, window = self.app.az, self.call_ui, self.window
         names = getattr(getattr(self.app, "config", None), "pipelines", None)
         names = names if isinstance(names, dict) else {}
 
@@ -148,7 +150,7 @@ class InsightsScreen(K9sScreen):
             return
         self.window = window
         self._frame()
-        self.query_one("#charts", Static).update(Text(f"reading {window} of metrics…", style="dim"))
+        self.query_one("#charts", Static).update(Text(f"reading... {window} of metrics", style="dim"))
         self.refresh_chrome()
         self.load()
 

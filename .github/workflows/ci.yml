@@ -21,9 +21,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.11", "3.12", "3.13"]
+      # Pull requests: 3 jobs (oldest and newest Python on Ubuntu, one on Windows). Pushes to main, the nightly run
+      # and manual runs: all 8 (Ubuntu and Windows x 3.10-3.13), so a version-specific problem is caught before release.
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"ubuntu-latest","python":"3.10"},{"os":"ubuntu-latest","python":"3.13"},{"os":"windows-latest","python":"3.12"}]}' || '{"os":["ubuntu-latest","windows-latest"],"python":["3.10","3.11","3.12","3.13"]}') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

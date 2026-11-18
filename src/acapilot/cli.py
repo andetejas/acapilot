@@ -28,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="chart and border characters: safe works in every Windows console font (auto: safe on Windows)")
     p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
     p.add_argument("--update-source", help="Chocolatey source (name or URL) of the internal feed to check for updates")
+    p.add_argument("--fresh", action="store_true",
+                   help="start with a clean view: do not restore or save the remembered filters, sort and selection")
     p.add_argument("--no-update-check", action="store_true", help="do not look for a newer version at startup")
     p.add_argument("--read-only", action="store_true",
                    help="block restarts, shells and secret values everywhere")
@@ -51,6 +53,7 @@ def resolve(args) -> config_mod.Config:
     cfg = config_mod.load(args.config)
     if args.env is not None:
         cfg.env = args.env
+        cfg.env_forced = True   # plain attribute (not a config key): -e beats the remembered environment
     if args.subscription:
         cfg.subscriptions = args.subscription
     if args.refresh is not None:
@@ -69,6 +72,8 @@ def resolve(args) -> config_mod.Config:
         cfg.ca_bundle = args.ca_bundle
     if args.update_source is not None:
         cfg.update_source = args.update_source
+    if args.fresh:
+        cfg.remember_view = False
     if args.no_update_check:
         cfg.check_updates = False
     if args.read_only:

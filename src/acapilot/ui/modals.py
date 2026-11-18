@@ -1,13 +1,15 @@
 """Confirmation dialog and the ? help screen."""
 from __future__ import annotations
 
+import time
+
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets import Button, DataTable, Input, Label, Select, Static
 
 from ..branding import C_ACTION, C_KEY, C_LABEL, C_SCOPE
 
@@ -26,18 +28,23 @@ class HelpScreen(ModalScreen):
                        ("s / S", "cycle sort field / reverse sort order"),
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
-                       (":", "command: sub <name>, environment, all, problems, help, quit"),
+                       (":", "command line (tab completes): logs|why|metrics|describe|compare <app>, env <x>, sub <x>, "
+                              "problems, all, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
                        ("K", "Azure logout"),
                        ("U", "check for / install a new version"),
                        ("p", "problems only (not UP, IDLE or DEPLOYING)"), ("o", "open in Azure portal"),
                        ("u", "open app URL"),
-                       ("r", "refresh now"), ("?", "this help"), ("q", "quit"))),
+                       ("r", "refresh now"), ("n", "recent notifications"), ("?", "this help"), ("q", "quit"))),
+        ("Motions", (("j / k", "down / up one row or line (tables, logs, scroll views)"),
+                     ("ctrl+d / ctrl+u", "half a page down / up"), ("G / Home", "last / first row or line"),
+                     ("", "motions are off while a text box has focus"))),
         ("App detail", (("enter / l", "logs for the selected replica"), ("w", "why is it failing?"),
                         ("d", "describe this revision"),
                         ("x / X", "shell: new tab / here"), ("R", "restart revision"),
-                        ("a", "show inactive revisions too"), ("r", "refresh"), ("esc", "back"))),
+                        ("a", "show inactive revisions too"), ("n", "recent notifications"), ("r", "refresh"),
+                        ("esc", "back"))),
         ("Why failing?", (("l", "logs of the container behind the top finding"),
                           ("y", "copy the report for a ticket or chat"), ("r", "check again"), ("esc", "back"))),
         ("Metrics", (("1 / 2 / 3", "last hour / 6 hours / 24 hours"), ("r", "read again"), ("esc", "back"))),
@@ -54,17 +61,32 @@ class HelpScreen(ModalScreen):
                   ("f", "follow on/off"), ("c", "clear"), ("esc", "back"))),
     )
 
+    def __init__(self, section: str = "") -> None:
+        super().__init__()
+        self.section = section
+        self._section_line = 0
+
     def compose(self) -> ComposeResult:
         with Vertical(id="help"):
             yield Static(Text("ACAPILOT help", style=f"bold {C_LABEL}"))
-            with VerticalScroll():
+            with VerticalScroll(id="help-scroll"):
                 yield Static(self._body())
             yield Static(Text("esc / q to close", style="dim"))
+
+    def on_mount(self) -> None:
+        if self.section:
+            line = self._section_line
+            self.call_after_refresh(lambda: self.query_one("#help-scroll", VerticalScroll).scroll_to(
+                y=max(0, line - 1), animate=False))
 
     def _body(self) -> Text:
         t = Text()
         for title, keys in self.SECTIONS:
-            t.append(f"\n{title}\n", style=f"bold {C_SCOPE}")
+            current = bool(self.section) and title == self.section
+            if current:
+                self._section_line = t.plain.count("\n") + 1
+            t.append(f"\n{'> ' + title + '  (this screen)' if current else title}\n",
+                     style=f"bold reverse {C_SCOPE}" if current else f"bold {C_SCOPE}")
             for key, action in keys:
                 t.append(f"{key:>16}  ", style=f"bold {C_KEY}")
                 t.append(f"{action}\n", style=C_ACTION)
@@ -240,3 +262,67 @@ class FilterScreen(ModalScreen[dict | None]):
 
     def key_c(self) -> None:
         self.clear()
+
+
+class NotificationsScreen(ModalScreen):
+    """The last notifications, newest first. Repeats within 30 s are counted, not listed again."""
+
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Back"),
+        Binding("c", "clear", "Clear"),
+        Binding("y", "copy", "Copy"),
+    ]
+    DEFAULT_CSS = """
+    NotificationsScreen { align: center middle; }
+    #notices { width: 110; height: 80%; padding: 1 2; border: round $primary; background: $surface; }
+    #notice-table { height: 1fr; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="notices"):
+            yield Static(Text("Notifications", style=f"bold {C_LABEL}"))
+            yield DataTable(id="notice-table", cursor_type="row")
+            yield Static(Text("c clear   y copy   esc close", style="dim"), id="notice-hint")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#notice-table", DataTable)
+        table.add_column("TIME", width=8)
+        table.add_column("LEVEL", width=7)
+        table.add_column("MESSAGE")
+        table.focus()
+        self._fill()
+
+    @staticmethod
+    def format_entry(entry) -> str:
+        text = " ".join(entry.text.split())
+        head = f"{entry.title}: " if entry.title else ""
+        suffix = f" (x{entry.count})" if entry.count > 1 else ""
+        return f"{head}{text}{suffix}"
+
+    def _entries(self) -> list:
+        with self.app._notify_lock:
+            return list(reversed(self.app.notification_history))
+
+    def _fill(self) -> None:
+        table = self.query_one("#notice-table", DataTable)
+        table.clear()
+        entries = self._entries()
+        for entry in entries:
+            level = {"information": "info"}.get(entry.severity, entry.severity)
+            style = {"error": "red", "warning": "yellow"}.get(level, "")
+            table.add_row(time.strftime("%H:%M:%S", time.localtime(entry.when)), Text(level, style=style),
+                          Text(self.format_entry(entry)))
+        if not entries:
+            table.add_row("", "", Text("Nothing yet.", style="dim"))
+
+    def action_clear(self) -> None:
+        with self.app._notify_lock:
+            self.app.notification_history.clear()
+        self._fill()
+
+    def action_copy(self) -> None:
+        lines = [f"{time.strftime('%H:%M:%S', time.localtime(e.when))} {e.severity} {self.format_entry(e)}"
+                 for e in self._entries()]
+        if not lines:
+            return
+        self.app.copy_to_clipboard("\n".join(lines))

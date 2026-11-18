@@ -35,6 +35,7 @@ Only the newest release receives fixes. Upgrade with `U` in acapilot or `install
 |---|---|---|
 | `~/.acapilot/config.toml` | Your settings | No (never put keys or passwords in it) |
 | `~/.acapilot/apps-cache.json` | App inventory for a fast start: names, environments, images, status, the `deployedBy` tag | No secret values, no app configuration. It can contain the e-mail address in `deployedBy` |
+| `~/.acapilot/view-state.json` | The last view: environment, status filter, sort, preview and wrap switches, selected app id | No: filters and app ids only. Written with owner-only permissions (0600). Turn off with `remember_view = false` or `--fresh` |
 | `~/.acapilot/crash/crash-*.log` | Traceback after an unexpected error (last 10 kept) | Masked: no local variables; tokens, keys and passwords removed (see below) |
 | `~/.acapilot/debug.log` | Only with `--debug`: Azure calls (method, URL without query string, status, time) | No tokens or bodies |
 | `~/.acapilot/ca-bundle.pem` | Only after `acapilot export-ca`: public CA certificates | No (certificates are public) |

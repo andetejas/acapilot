@@ -1,11 +1,15 @@
 """k9s-style chrome: info block, key hints, logo, framed body, breadcrumbs."""
 from __future__ import annotations
 
+import os
+
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Horizontal
+from textual.binding import Binding
+from textual.containers import Horizontal, ScrollableContainer
 from textual.screen import Screen
-from textual.widgets import Static
+from textual.suggester import Suggester
+from textual.widgets import DataTable, Input, Log, RichLog, Static, TextArea
 
 from ..branding import (
     C_ACTION,
@@ -25,6 +29,7 @@ from ..branding import (
     logo_box,
 )
 from ..util import clip, now_ist
+from .commands import complete
 
 
 class Pet(Static):
@@ -55,7 +60,8 @@ class Pet(Static):
         self._x = 0
         self._direction = 1
         self._return_timer = None
-        self.set_interval(0.25, self._tick)
+        if not os.environ.get("ACAPILOT_STATIC"):   # static mode (snapshot tests): no animation
+            self.set_interval(0.25, self._tick)
 
     def _tick(self) -> None:
         if self.screen is not self.app.screen:
@@ -107,14 +113,17 @@ def render_info(rows: list[tuple[str, str, str]], width: int = 100) -> Text:
     return Text("\n").join(lines)
 
 
+MAX_HINTS = 6  # a footer shows at most six key pairs; the rest is behind <?>
+
+
 def render_hints(hints: tuple[tuple[str, str], ...], width: int = 1000) -> Text:
     """One line of <key> action pairs; pairs that don't fit are left to the help screen, which `?` opens."""
     t = Text()
-    tail = Text.assemble(("<?>", f"bold {C_KEY}"), (" All keys", C_ACTION))
+    tail = Text.assemble(("<?>", f"bold {C_KEY}"), (" More", C_ACTION))
     if width < tail.cell_len:
         return Text("<?>" if width >= 3 else "")
     for index, (key, action) in enumerate(hints):
-        if index >= 7:
+        if index >= MAX_HINTS:
             break
         pair = Text.assemble((f"<{key}>", f"bold {C_KEY}"), (f" {action}  ", C_ACTION))
         if t.cell_len + pair.cell_len + tail.cell_len > width:
@@ -122,6 +131,18 @@ def render_hints(hints: tuple[tuple[str, str], ...], width: int = 1000) -> Text:
         t.append_text(pair)
     t.append_text(tail)
     return t
+
+
+class CommandSuggester(Suggester):
+    """Tab completion for the ':' command line, delegating to commands.complete."""
+
+    def __init__(self, names) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+        self._names = names
+
+    async def get_suggestion(self, value: str) -> str | None:
+        found = complete(value, list(self._names()))
+        return found if found and found.startswith(value) and found != value else None
 
 
 class AnimatedBranding(Static):
@@ -133,6 +154,9 @@ class AnimatedBranding(Static):
             self.update(render_logo(app.alert))
             return
         app._branding_played = True
+        if os.environ.get("ACAPILOT_STATIC"):
+            self.update(render_logo(app.alert))
+            return
         self._frame = 0
         self._animation = self.set_interval(0.2, self._tick)
         self.set_timer(1.6, self._finish)
@@ -180,10 +204,19 @@ class Footer(Static):
         super().__init__(*args, **kwargs)
         self._crumbs: list[str] = []
         self._hints: tuple[tuple[str, str], ...] = ()
+        self._ticking = False
 
     def on_mount(self) -> None:
-        self.set_interval(1.0, self._draw)
+        self.set_interval(1.0, self._tick)
         self._draw()
+
+    def _tick(self) -> None:
+        """The 1 s tick: redraw, and let the screen refresh anything that shows time (updated 12s ago, spinner)."""
+        self._ticking = True
+        try:
+            self._draw()
+        finally:
+            self._ticking = False
 
     def on_resize(self) -> None:
         self._draw()
@@ -217,13 +250,48 @@ class Footer(Static):
         t.append_text(crumbs)
         t.append(clock, style=f"bold {C_LABEL}")
         self.update(t)
+        tick = getattr(self.screen, "footer_tick", None)
+        if tick is not None and self._ticking:
+            tick()
 
 
 class K9sScreen(Screen):
     """Shared chrome: info block, key hints, logo, framed body, breadcrumbs."""
 
     HINTS: tuple[tuple[str, str], ...] = ()
+    HELP_SECTION = ""   # title of this screen's section in HelpScreen.SECTIONS
     CRUMBS: list[str] = []
+    BINDINGS = [Binding("question_mark", "help", "Help", show=False)]
+    closed = False   # True once the user left (Esc) or the screen was removed: late worker results are ignored
+
+    def action_back(self) -> None:
+        """Esc: cancel what is still loading and go back at once. A thread worker cannot be killed, so its result
+        is ignored when it arrives (see call_ui)."""
+        self.closed = True
+        try:
+            self.workers.cancel_node(self)
+        except Exception:
+            pass
+        self.app.pop_screen()
+
+    def on_unmount(self) -> None:
+        self.closed = True
+
+    def call_ui(self, callback, *args, **kwargs):
+        """call_from_thread for worker threads that drops the call when this screen has been left."""
+        if self.closed:
+            return None
+        try:
+            return self.app.call_from_thread(self._if_open, callback, *args, **kwargs)
+        except Exception:
+            if self.closed:
+                return None
+            raise
+
+    def _if_open(self, callback, *args, **kwargs):
+        if not self.closed:
+            return callback(*args, **kwargs)
+        return None
 
     def chrome(self) -> ComposeResult:
         with Horizontal(id="chrome"):
@@ -271,6 +339,61 @@ class K9sScreen(Screen):
             self.query_one(Footer).set_crumbs(crumbs)
         except Exception:
             pass
+
+    def action_help(self) -> None:
+        from .modals import HelpScreen
+        self.app.push_screen(HelpScreen(section=self.HELP_SECTION))
+
+    # -- vim motions: j k ctrl+d ctrl+u G Home on the table, log or scroll view that is on screen --
+    MOTION_KEYS = ("j", "k", "ctrl+d", "ctrl+u", "G", "home")
+
+    def _motion_target(self):
+        focused = self.focused
+        if isinstance(focused, (Input, TextArea)):
+            return None
+        scrollable = (DataTable, Log, RichLog, ScrollableContainer)
+        if isinstance(focused, scrollable) and self._shown(focused):
+            return focused
+        for kind in scrollable:
+            for widget in self.query(kind):
+                if self._shown(widget) and (kind is not ScrollableContainer or widget.max_scroll_y > 0):
+                    return widget
+        return None
+
+    @staticmethod
+    def _shown(widget) -> bool:
+        return all(node.display for node in widget.ancestors_with_self if hasattr(node, "display")) \
+            and widget.size.height > 0
+
+    def on_key(self, event) -> None:
+        if event.key not in self.MOTION_KEYS:
+            return
+        target = self._motion_target()
+        if target is None:
+            return
+        event.stop()
+        event.prevent_default()
+        self.move_view(target, event.key)
+
+    @staticmethod
+    def move_view(target, key: str) -> None:
+        page = max(1, target.size.height // 2)
+        if isinstance(target, DataTable):
+            last = target.row_count - 1
+            if last < 0:
+                return
+            row = target.cursor_row
+            new = {"j": row + 1, "k": row - 1, "ctrl+d": row + page, "ctrl+u": row - page,
+                   "G": last, "home": 0}[key]
+            target.move_cursor(row=max(0, min(last, new)), animate=False)
+            return
+        if key == "G":
+            target.scroll_end(animate=False)
+        elif key == "home":
+            target.scroll_home(animate=False)
+        else:
+            step = {"j": 1, "k": -1, "ctrl+d": page, "ctrl+u": -page}[key]
+            target.scroll_relative(y=step, animate=False)
 
     def on_screen_resume(self) -> None:
         self.refresh_chrome()

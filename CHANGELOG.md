@@ -6,6 +6,26 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Smoother screens:** the footer shows the six keys that matter on the current screen plus `? More`, and `?` opens
+  help at the section for that screen. `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` and `Home` move in tables, logs and
+  scroll views (not while a text box has focus). `g` stays Subscriptions.
+- **Command bar with arguments:** `:logs billing`, `:why`, `:metrics`, `:describe`, `:compare <app>` (substring match,
+  three best matches shown when it is ambiguous), `:env`, `:sub`, `:problems`, `:all`, with aliases and Tab completion.
+- **You can see when data is fresh:** "updated 12s ago" and an ASCII spinner while loading; the first load without a
+  cache says "Reading apps from Azure... (esc cancels)"; other screens show "reading..." and Esc leaves at once, late
+  results are ignored.
+- **Responsive columns:** at 110-139 columns BY and TAG are hidden, below 110 DEPLOYED and ENVIRONMENT as well, and
+  NOTE takes the space. The preview still shows hidden values. New config key `columns = [...]` to choose them.
+- **Your view is remembered:** environment, status filter, sort, preview, log wrap and the selected app come back at
+  the next start (`~/.acapilot/view-state.json`, no secrets). `-e` wins; `--fresh` or `remember_view = false` turns it off.
+- **Notification history:** `n` lists the last 100 messages (also in the Ctrl+P palette); repeated messages show once
+  with a counter and stay on screen longer when they are warnings or errors.
+- **Themes:** `--theme` / `theme_preset` = `default`, `high-contrast` or `mono`; `NO_COLOR` selects mono. Your `[theme]`
+  overrides still apply on top.
+- **Focus mode:** `z` hides the header and preview so tables, logs and charts get more rows; `z` or Esc restores.
+- **Tests:** screen snapshots at 120x36 and 180x46 (Linux, Python 3.13 only); `ACAPILOT_STATIC=1` stops animations
+  and freezes the clock for them. Refresh with `pytest tests/test_snapshots.py --snapshot-update`.
+
 ## 0.1.10
 
 - **Logs work behind a corporate proxy:** if the live log stream is blocked, acapilot reads container and system logs

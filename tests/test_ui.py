@@ -3,6 +3,7 @@ import asyncio
 
 from textual.widgets import DataTable, Log, Select, TabbedContent
 
+from acapilot import viewstate
 from acapilot.config import Config
 from acapilot.constants import PENDING
 from acapilot.mock import MockAzure
@@ -10,6 +11,7 @@ from acapilot.ui.app import Acapilot
 from acapilot.ui.describe import DescribeScreen
 from acapilot.ui.detail import AppScreen
 from acapilot.ui.logs import LogScreen
+from acapilot.ui.modals import NotificationsScreen
 
 
 def run(coro):
@@ -294,3 +296,159 @@ def test_logs_show_app_and_system_lines_with_badges():
             await pilot.press("a")
             assert screen.sources == "all"
     run(scenario)
+
+
+def test_apps_columns_follow_the_width_and_the_config_override():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            assert await wait_until(pilot, lambda: screen.query_one("#apps", DataTable).row_count > 0)
+            assert "deployer" in screen._columns and "image" in screen._columns
+            await pilot.resize_terminal(120, 40)
+            assert await wait_until(pilot, lambda: "image" not in screen._columns)
+            assert "deployed" in screen._columns and "deployer" not in screen._columns
+            await pilot.resize_terminal(100, 40)
+            assert await wait_until(pilot, lambda: "deployed" not in screen._columns)
+            assert "env" not in screen._columns and "detail" in screen._columns
+            screen.sort_column = "name"
+            for _ in range(len(screen._columns) + 1):
+                await pilot.press("s")
+                assert screen.sort_column in screen._columns
+    run(scenario)
+    cfg_app = make_app(columns=["status", "name", "replicas", "image", "detail"])
+
+    async def override():
+        async with cfg_app.run_test(size=(160, 40)) as pilot:
+            screen = cfg_app.screen
+            assert await wait_until(pilot, lambda: screen._columns)
+            assert screen._columns == ("status", "name", "replicas", "image", "detail")
+    asyncio.run(override())
+
+
+def test_freshness_and_first_load_text():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            assert await wait_until(pilot, lambda: screen._loaded_at and not screen._busy_since)
+            screen._loaded_at -= 12
+            screen._update_statusbar()
+            assert "updated 12s ago" in str(screen.query_one("#statusbar").render())
+            screen.all_apps, screen._busy_since = [], 1.0
+            assert "Reading apps from Azure... (esc cancels)" in screen._first_load_text()
+            screen._cancel_first_load()
+            assert screen._busy_since == 0.0 and not screen._first_load_text()
+    run(scenario)
+
+
+def test_esc_goes_back_at_once_and_late_results_are_ignored():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
+            apps_screen = app.screen
+            await pilot.press("enter")
+            assert await wait_until(pilot, lambda: isinstance(app.screen, AppScreen))
+            detail = app.screen
+            await pilot.press("escape")
+            assert await wait_until(pilot, lambda: app.screen is apps_screen)
+            assert detail.closed
+            calls = []
+            assert detail.call_ui(calls.append, 1) is None and calls == []
+    run(scenario)
+
+
+def test_view_is_remembered_and_restored(tmp_path):
+    path = tmp_path / "view.json"
+
+    async def first():
+        app = make_app()
+        app.view_state_path = str(path)
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            table = screen.query_one("#apps", DataTable)
+            assert await wait_until(pilot, lambda: table.row_count > 1 and screen._view_ready)
+            await pilot.press("0")
+            await pilot.press("s")
+            await pilot.press("v")
+            table.move_cursor(row=1)
+            await pilot.pause(0)
+            wanted = screen._selected_id()
+            assert await wait_until(pilot, lambda: path.exists() and viewstate.load(path).get("app_id") == wanted
+                                    and viewstate.load(path).get("preview") is False)
+            return wanted, screen.sort_column
+    wanted, column = asyncio.run(first())
+    saved = viewstate.load(path)
+    assert saved["sort"] == column and saved["env"] == "" and saved["preview"] is False
+
+    async def second():
+        app = make_app()
+        app.view_state_path = str(path)
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            assert await wait_until(pilot, lambda: screen._view_ready and screen._selected_id() == wanted)
+            assert screen.sort_column == column and screen.show_preview is False and screen.env_choice == ""
+    asyncio.run(second())
+
+    async def fresh():
+        app = make_app()
+        app.config.remember_view = False
+        app.view_state_path = str(path)
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            assert await wait_until(pilot, lambda: screen.all_apps)
+            assert screen.show_preview is True and screen.sort_column is None
+    asyncio.run(fresh())
+
+
+def test_command_line_env_beats_saved_env(tmp_path):
+    path = tmp_path / "view.json"
+    viewstate.save({"env": "", "status": "problems"}, path)
+
+    async def scenario():
+        app = make_app()
+        app.config.env_forced = True
+        app.view_state_path = str(path)
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = app.screen
+            assert await wait_until(pilot, lambda: screen.all_apps and screen._view_ready)
+            assert screen.env_choice == screen.envs[0] or "dev" in screen.env_choice.lower()
+            assert screen.status_filter == "problems"
+    run(scenario)
+
+
+def test_notifications_history_dedupe_and_screen():
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
+            app.notification_history.clear()
+            for _ in range(3):
+                app.notify("same text")
+            app.notify("boom", severity="error")
+            assert [(e.text, e.count) for e in app.notification_history] == [("same text", 3), ("boom", 1)]
+            for i in range(120):
+                app.notify(f"unique {i}")
+            assert len(app.notification_history) == 100
+            await pilot.press("n")
+            assert await wait_until(pilot, lambda: isinstance(app.screen, NotificationsScreen))
+            table = app.screen.query_one("#notice-table", DataTable)
+            assert table.row_count == 100
+            await pilot.press("c")
+            assert await wait_until(pilot, lambda: not app.notification_history)
+            await pilot.press("escape")
+            assert await wait_until(pilot, lambda: not isinstance(app.screen, NotificationsScreen))
+    run(scenario)
+
+
+def test_notify_default_timeouts(monkeypatch):
+    seen = []
+    from textual.app import App
+    monkeypatch.setattr(App, "notify", lambda self, message, **kw: seen.append(kw["timeout"]))
+    app = make_app()
+    app.notify("a")
+    app.notify("b", severity="warning")
+    app.notify("c", severity="error")
+    app.notify("d", timeout=2)
+    assert seen == [4.0, 8.0, 15.0, 2]

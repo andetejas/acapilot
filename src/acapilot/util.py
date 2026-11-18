@@ -1,6 +1,7 @@
 """Small helpers shared across modules."""
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -46,6 +47,8 @@ def clip(text: str, width: int = 32) -> str:
 
 def now_ist() -> datetime:
     """Current time in India Standard Time (fixed UTC+05:30, so no tz database is needed on Windows)."""
+    if os.environ.get("ACAPILOT_STATIC"):   # snapshot tests: a fixed clock
+        return datetime(2026, 1, 15, 12, 0, 0, tzinfo=IST)
     return datetime.now(IST)
 
 

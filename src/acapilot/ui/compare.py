@@ -67,8 +67,9 @@ class CompareScreen(K9sScreen):
     AUTO_FOCUS = "#diff"
     HINTS = (("a", "Show all / differences"), ("s", "Swap sides"), ("y", "Copy report"), ("r", "Re-read"),
              ("esc", "Back"))
+    HELP_SECTION = "Compare"
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("a", "toggle_all", "All / differences"),
         Binding("s", "swap", "Swap"),
         Binding("y", "copy_report", "Copy report"),
@@ -96,7 +97,7 @@ class CompareScreen(K9sScreen):
         self._columns()
         self.set_crumbs(self.CRUMBS)
         self.set_frame("compare", f"{self.left.env} ↔ {self.right.env}")
-        self.query_one("#diff", DataTable).add_row("", Text("reading both apps…", style="dim"), "", "", "")
+        self.query_one("#diff", DataTable).add_row("", Text("reading both apps...", style="dim"), "", "", "")
         self.refresh_chrome()
         self.load()
 
@@ -122,7 +123,7 @@ class CompareScreen(K9sScreen):
 
     @work(thread=True, exclusive=True, group="compare", exit_on_error=False)
     def load(self) -> None:
-        az, call = self.app.az, self.app.call_from_thread
+        az, call = self.app.az, self.call_ui
 
         def read(app: AppInfo):
             data = az.app(app.id)

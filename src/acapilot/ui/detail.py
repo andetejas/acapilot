@@ -26,10 +26,11 @@ from .restart import expire_restart, fail_restart, observe_restart, prepare_rest
 
 class AppScreen(K9sScreen):
     AUTO_FOCUS = "#replicas"
-    HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("X", "Shell here"),
-             ("R", "Restart rev"), ("m", "Metrics"), ("a", "Active only"), ("r", "Refresh"), ("esc", "Back"))
+    HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("R", "Restart rev"),
+             ("m", "Metrics"))
+    HELP_SECTION = "App detail"
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
         Binding("w", "why", "Why failing?"),
@@ -41,7 +42,11 @@ class AppScreen(K9sScreen):
         Binding("o", "portal", "Portal"),
         Binding("u", "url", "URL"),
         Binding("r", "reload", "Refresh"),
+        Binding("n", "notifications", "Notifications", show=False),
     ]
+
+    def action_notifications(self) -> None:
+        self.app.show_notifications()
 
     def __init__(self, target: AppInfo) -> None:
         super().__init__()
@@ -77,7 +82,7 @@ class AppScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(["apps", self.target.env, self.target.name])
         self.set_frame("replicas", self.target.name)
-        self._note("loading revisions and replicas…")
+        self._note("reading revisions and replicas... (esc cancels)")
         self.load()
         self.set_interval(5.0, self._poll_live)
 
@@ -139,8 +144,8 @@ class AppScreen(K9sScreen):
             self.app.call_from_thread(self._finish_load)
 
     def _fetch_and_render(self) -> None:
-        az, a, call = self.app.az, self.target, self.app.call_from_thread
-        call(self._note, f"{len(a.active)} active revision(s), refreshing…", "dim", bool(a.revisions))
+        az, a, call = self.app.az, self.target, self.call_ui
+        call(self._note, f"{len(a.active)} active revision(s), reading...", "dim", bool(a.revisions))
         try:
             a.apply_revisions(az.revisions(a.id))
             a.checked_at, a.stale = time.monotonic(), False
@@ -153,7 +158,7 @@ class AppScreen(K9sScreen):
             return
         revs = sorted(a.revisions if self.show_all else a.active,
                       key=lambda r: _p(r, "createdTime") or "", reverse=True)
-        call(self._note, f"{len(revs)} revision(s), reading active replicas…")
+        call(self._note, f"{len(revs)} revision(s), reading active replicas...")
 
         def replicas_for(rev):
             if not _p(rev, "active"):
@@ -243,10 +248,10 @@ class AppScreen(K9sScreen):
         try:
             replicas = self.app.az.replicas(self.target.id, self.target.restart_revision)
         except Exception as exc:
-            self.app.call_from_thread(self._restart_probe_error, str(exc))
+            self.call_ui(self._restart_probe_error, str(exc))
             return
         revision = {"name": self.target.restart_revision}
-        self.app.call_from_thread(self._restart_probe_result, [(revision, replicas, "")])
+        self.call_ui(self._restart_probe_result, [(revision, replicas, "")])
 
     def _restart_probe_result(self, results) -> None:
         completed = observe_restart(self.target, results)

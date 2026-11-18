@@ -217,7 +217,10 @@ acapilot opens on the **Apps** screen. A typical session:
 | `l` | Logs |
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
 | `o` / `u` | Open in the Azure portal / open the app's URL |
-| `:` | Command bar, e.g. `sub <name>` |
+| `:` | Command bar: `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `all` (Tab completes) |
+| `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` / `Home` | Move down / up, half page, last / first row |
+| `n` | Recent notifications |
+| `z` | Focus mode: hide the header and preview |
 | `r` | Refresh now |
 | `U` | Check for a new version, or install the one found |
 | `L` / `K` | Sign in / sign out |
@@ -355,6 +358,7 @@ src/acapilot/
   updates.py      update check and Chocolatey upgrade hand-off
   terminal.py     shell hand-off and clipboard
   mock.py         offline sample data for --mock and tests
+  viewstate.py    remembered list view (~/.acapilot/view-state.json)
   ui/             Textual screens: apps, detail, describe, diagnose, compare, logs, header/footer, dialogs
 scripts/          install.ps1, packaging, release zip, version bump, install test
 .github/workflows ci.yml, version-on-main.yml, release.yml
@@ -376,6 +380,9 @@ check_updates = true                     # look for a new version at startup
 update_source = 'C:\packages\acapilot'   # single quotes keep the backslashes
 ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate store is used by default
 glyphs = "auto"                          # auto | unicode | safe (see below)
+columns = ["status", "name", "replicas", "detail"]   # optional: which list columns to show
+remember_view = true                     # restore filters, sort and selection at start (--fresh turns it off)
+theme_preset = "default"                 # default | high-contrast | mono (NO_COLOR selects mono)
 ```
 
 Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`, `pipelines`.
@@ -415,6 +422,10 @@ acapilot [options]
       --logs auto|rest|la|az  Log source (la = Log Analytics only)
       --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
       --glyphs auto|unicode|safe  Characters for charts and borders (safe: Windows console fonts)
+      --theme default|high-contrast|mono  Colour preset (NO_COLOR selects mono)
+      --fresh                 Do not restore the remembered list view
+      --theme default|high-contrast|mono  Colour preset (NO_COLOR selects mono)
+      --fresh                 Do not restore the remembered list view
       --exec auto|window|inline
       --shell COMMAND         Shell command for container exec
       --update-source SOURCE  Chocolatey source (name, URL or folder) to check for updates

@@ -12,8 +12,11 @@ Everything is optional. Command line flags always win over the file.
     read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
     show_secrets = true         # allow revealing secret values at all
     check_updates = true        # look for a newer version on the Chocolatey feed at startup
+    remember_view = true        # restore filters, sort and selection from the last run (--fresh skips it once)
     status_refresh = 300        # seconds before an unchanged, healthy app's revisions are read again
     update_source = ""          # Chocolatey source name or URL (default: your configured sources)
+    columns = []                # app list columns to show (status env name replicas image deployed deployer detail);
+                                # empty means automatic by terminal width
 
     [theme]
     label = "#f0a45d"
@@ -56,7 +59,9 @@ class Config:
     check_updates: bool = True
     status_refresh: int = 300
     update_source: str = ""
+    remember_view: bool = True      # restore filters, sort and selection from the last run
     glyphs: str = "auto"
+    columns: list[str] = field(default_factory=list)   # app list columns; empty = by terminal width
     theme: dict = field(default_factory=dict)
     pipelines: dict = field(default_factory=dict)   # {service principal GUID or its first 8 characters: name}
     path: str = ""
@@ -70,7 +75,8 @@ class Config:
 
 KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
-              "status_refresh": int, "update_source": str, "glyphs": str, "theme": dict,
+              "status_refresh": int, "update_source": str, "remember_view": bool, "glyphs": str, "columns": list,
+              "theme": dict,
               "pipelines": dict}
 CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
            "glyphs": ("auto", "unicode", "safe")}
@@ -104,6 +110,15 @@ def pipeline_issues(names) -> list[str]:
     return issues
 
 
+def column_issues(value) -> list[str]:
+    """Mistakes in `columns`: names that are not an app list column."""
+    from .ui.columns import ALL
+    bad = [str(k) for k in _as_list(value) if str(k) not in ALL]
+    if not bad:
+        return []
+    return [f"'columns' has unknown column(s) {', '.join(bad)}; use any of {', '.join(ALL)}"]
+
+
 def check(data: dict) -> list[str]:
     """Problems in a parsed config file, in plain words: unknown keys, wrong types, unknown choices."""
     issues = []
@@ -123,6 +138,8 @@ def check(data: dict) -> list[str]:
             issues.append(f"'{key}' should be a [{key}] table")
         elif key == "pipelines":
             issues.extend(pipeline_issues(value))
+        elif key == "columns":
+            issues.extend(column_issues(value))
         elif key in CHOICES and value not in CHOICES[key]:
             issues.append(f"'{key}' should be one of {', '.join(CHOICES[key])}, not {value!r}")
     return issues
@@ -189,8 +206,10 @@ def load(path: str | None = None) -> Config:
     cfg.check_updates = get("check_updates", _as_bool, cfg.check_updates)
     cfg.status_refresh = max(60, get("status_refresh", int, cfg.status_refresh))
     cfg.update_source = get("update_source", str, cfg.update_source)
+    cfg.remember_view = get("remember_view", _as_bool, cfg.remember_view)
     cfg.glyphs = get("glyphs", str, cfg.glyphs)
     cfg.glyphs = cfg.glyphs if cfg.glyphs in CHOICES["glyphs"] else "auto"
+    cfg.columns = get("columns", lambda v: [str(x) for x in _as_list(v)], cfg.columns)
     if not isinstance(data.get("theme", {}), dict):
         data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
@@ -219,9 +238,14 @@ status_refresh = 300
 check_updates = true
 # Chocolatey source name or URL of the internal feed; empty uses your configured sources.
 update_source = ""
+# Restore the environment, filters, sort order and selected app from the last run.
+remember_view = true
 # Characters for charts, buttons and scroll bars. "safe" uses only what Consolas / Lucida Console can draw
 # (no boxes with question marks); auto = safe on Windows, unicode elsewhere.
 glyphs = "auto"          # auto | unicode | safe
+# App list columns, overriding the automatic choice by terminal width. Keys: status env name replicas image
+# deployed deployer detail (status, name, replicas and detail always stay).
+# columns = ["status", "env", "name", "replicas", "detail"]
 
 [theme]
 # Any colour can be changed. Keys: label value key action scope alert ok border warn deploying stopped muted

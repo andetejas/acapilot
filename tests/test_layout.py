@@ -32,7 +32,7 @@ def test_header_and_hints_are_compact():
     rows = [(f"Label {i}", f"value {i}", "") for i in range(8)]
     assert len(render_info(rows, 120).plain.splitlines()) == 4, "eight rows fit in the 4-line header"
     hints = render_hints((("enter", "Open"), ("w", "Why?"), ("l", "Logs"), ("d", "Describe")), width=40)
-    assert hints.cell_len <= 40 and hints.plain.endswith("<?> All keys"), "extra hints move to the help screen"
+    assert hints.cell_len <= 40 and hints.plain.endswith("<?> More"), "extra hints move to the help screen"
 
 
 def test_branding_logo_and_windows_icon_assets():
@@ -73,7 +73,7 @@ def test_hints_fit_wide_and_narrow_footer_widths():
     for width in (180, 80, 40):
         rendered = render_hints(hints, width)
         assert rendered.cell_len <= width
-        assert rendered.plain.endswith("<?> All keys") if width >= 16 else rendered.plain == "<?>"
+        assert rendered.plain.endswith("<?> More") if width >= 16 else rendered.plain == "<?>"
 
 
 def test_environment_column_only_when_several_environments():

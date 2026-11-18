@@ -1,10 +1,13 @@
 """The Textual application: theme, screens, shells, clipboard."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import threading
 import time
 import webbrowser
+from dataclasses import dataclass
 
 from rich.text import Text
 from textual import work
@@ -42,6 +45,22 @@ try:
 except ImportError:  # pragma: no cover
     class SuspendNotSupported(Exception):
         pass
+
+NOTIFY_HISTORY = 100
+NOTIFY_DEDUPE_SECONDS = 30.0
+NOTIFY_TIMEOUTS = {"information": 4.0, "warning": 8.0, "error": 15.0}
+
+
+@dataclass
+class NotificationEntry:
+    """One remembered notification: shown in the history screen (key n)."""
+    when: float            # wall clock, for display
+    seen: float            # monotonic time of the latest repeat, for the 30 s window
+    severity: str
+    title: str
+    text: str
+    count: int = 1
+
 
 class Acapilot(App):
     TITLE = "ACAPILOT"
@@ -107,6 +126,37 @@ class Acapilot(App):
         self.auth_expired = False    # set when Azure says the sign-in expired; shown in the status bar until L
         self._auth_banner_at = 0.0
         self.crash_log = None
+        self.notification_history: list[NotificationEntry] = []
+        self._notify_lock = threading.Lock()
+        # Remembered view (view-state.json): the path can be redirected, which keeps tests off the real home.
+        self.view_state_path: str | None = os.environ.get("ACAPILOT_VIEW_STATE") or None
+        self.view_wrap = False   # log screen wrap, remembered with the rest of the view
+
+    def notify(self, message, *, title: str = "", severity="information", timeout: float | None = None,
+               markup: bool = True) -> None:
+        """Show a toast and keep it in the history. The same text within 30 s counts up instead of repeating."""
+        text, now = str(message), time.monotonic()
+        with self._notify_lock:
+            for entry in reversed(self.notification_history):
+                if now - entry.seen > NOTIFY_DEDUPE_SECONDS:
+                    break
+                if entry.text == text:
+                    entry.count += 1
+                    entry.seen = now
+                    return
+            self.notification_history.append(NotificationEntry(time.time(), now, str(severity), title, text))
+            del self.notification_history[:-NOTIFY_HISTORY]
+        if timeout is None:
+            timeout = NOTIFY_TIMEOUTS.get(str(severity), self.NOTIFICATION_TIMEOUT)
+        super().notify(message, title=title, severity=severity, timeout=timeout, markup=markup)
+
+    def show_notifications(self) -> None:
+        from .modals import NotificationsScreen
+        if not isinstance(self.screen, NotificationsScreen):
+            self.push_screen(NotificationsScreen())
+
+    def remember_wrap(self, wrapped: bool) -> None:
+        self.view_wrap = wrapped
 
     def get_driver_class(self):
         """In safe glyph mode, write look-alikes for characters Windows console fonts cannot draw (glyphs.py)."""
@@ -177,6 +227,8 @@ class Acapilot(App):
 
     def get_system_commands(self, screen):
         yield from super().get_system_commands(screen)
+        yield SystemCommand("Notifications", "Show recent messages (n on the apps and detail screens)",
+                            self.show_notifications)
         if not isinstance(screen, AppsScreen):
             return
         apps_screen = screen

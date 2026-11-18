@@ -150,8 +150,9 @@ def collect(az, app: AppInfo, buffer: ev.SessionBuffer | None = None) -> dict:
 class DiagnoseScreen(K9sScreen):
     AUTO_FOCUS = "#diag-scroll"
     HINTS = (("l", "Logs of culprit"), ("y", "Copy report"), ("r", "Re-check"), ("esc", "Back"))
+    HELP_SECTION = "Why failing?"
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("l", "logs", "Logs"),
         Binding("y", "copy_report", "Copy report"),
         Binding("r", "reload", "Re-check"),
@@ -182,7 +183,7 @@ class DiagnoseScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
         self.set_frame("why", self.target.name)
-        self._message("checking revisions, replicas, system events and container output of all replicas…")
+        self._message("reading... revisions, replicas, system events and container output (esc cancels)")
         self.load()
         self.load_detectors()
         self.set_interval(POLL_SECONDS, self._poll)
@@ -211,7 +212,7 @@ class DiagnoseScreen(K9sScreen):
 
     @work(thread=True, exclusive=True, group="diagnose", exit_on_error=False)
     def load(self) -> None:
-        call = self.app.call_from_thread
+        call = self.call_ui
         call(self.app._pet_react, "working", 30.0)
         try:
             data = collect(self.app.az, self.target, self.buffer)
@@ -233,7 +234,7 @@ class DiagnoseScreen(K9sScreen):
             found, error = read_detectors(self.app.az, self.target.id), ""
         except Exception as exc:
             found, error = None, str(exc) or exc.__class__.__name__
-        self.app.call_from_thread(self._detectors_ready, found, error)
+        self.call_ui(self._detectors_ready, found, error)
 
     def _detectors_ready(self, found: list[dt.Detector] | None, error: str) -> None:
         self.detectors, self.detector_error = found, error
@@ -256,7 +257,7 @@ class DiagnoseScreen(K9sScreen):
         data["errors"] = list(self._base["errors"]) + problems
         findings = analyze(self.target, **data)
         self._point_logs(findings, self._targets[0][:3] if self._targets else None)
-        self.app.call_from_thread(self._show, findings, self._checked_text(data), True)
+        self.call_ui(self._show, findings, self._checked_text(data), True)
 
     @staticmethod
     def _point_logs(findings: list[Finding], target) -> None:
