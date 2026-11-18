@@ -75,6 +75,8 @@ class InsightsScreen(K9sScreen):
     @work(thread=True, exclusive=True, group="insights-screen", exit_on_error=False)
     def load(self, with_activity: bool = False) -> None:
         az, call, window = self.app.az, self.app.call_from_thread, self.window
+        names = getattr(getattr(self.app, "config", None), "pipelines", None)
+        names = names if isinstance(names, dict) else {}
 
         def read_metrics():
             try:
@@ -84,7 +86,7 @@ class InsightsScreen(K9sScreen):
 
         def read_activity():
             try:
-                return insights.parse_activity(az.activity(self.target.id)), ""
+                return insights.parse_activity(az.activity(self.target.id), names), ""
             except Exception as exc:
                 return [], str(exc)
         with ThreadPoolExecutor(max_workers=2) as pool:

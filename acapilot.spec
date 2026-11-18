@@ -29,6 +29,8 @@ a = Analysis(
         "acapilot.cli",
         "acapilot.ca_bundle",
         "acapilot.glyphs",
+        "acapilot.loganalytics",
+        "acapilot.detectors",
         "acapilot.azure",
         "acapilot.backend",
         "acapilot.config",

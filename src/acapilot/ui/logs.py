@@ -213,7 +213,7 @@ class LogScreen(K9sScreen):
                 break
             if self._is_tls_failure(line):
                 self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                                "`acapilot export-ca` and configure the printed path as `ca_bundle`.",
+                                "`acapilot fix-certs` (one command; certificate checks stay on).",
                                 style="bold red"))
                 break
             text, level = self.styler.style(line)
@@ -240,7 +240,7 @@ class LogScreen(K9sScreen):
                 break
             if self._is_tls_failure(line):
                 self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                                "`acapilot export-ca` and configure the printed path as `ca_bundle`.",
+                                "`acapilot fix-certs` (one command; certificate checks stay on).",
                                 style="bold red"), source="system")
                 break
             text, level = style_event(line)

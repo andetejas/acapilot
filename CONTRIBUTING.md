@@ -13,7 +13,7 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 python -m acapilot --mock          # try the app with offline sample data
-python -m pytest -q
+python -m pytest -q            # or: python -m pytest -n 4  (parallel, about 4x faster; needs pytest-xdist from .[dev])
 python -m ruff check src tests
 ```
 

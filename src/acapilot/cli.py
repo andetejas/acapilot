@@ -12,7 +12,7 @@ from . import config as config_mod
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}",
-                                epilog="Commands: acapilot doctor · acapilot export-ca")
+                                epilog="Commands: acapilot doctor · acapilot fix-certs · acapilot export-ca")
     p.add_argument("-e", "--env", help="start filtered to environments containing this text")
     p.add_argument("-s", "--subscription", action="append", default=[],
                    help="subscription id or name to include (repeatable, default: all)")
@@ -21,8 +21,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--shell", help="command used by the shell action (default sh)")
     p.add_argument("--exec", dest="exec_mode", choices=("auto", "window", "inline"),
                    help="where a shell opens: auto (new tab, else here), window, inline")
-    p.add_argument("--logs", choices=("auto", "rest", "az"),
-                   help="log source: auto (REST then az CLI), rest, or az")
+    p.add_argument("--logs", choices=("auto", "rest", "la", "az"),
+                   help="log source: auto (REST, then Log Analytics, then az CLI), rest, la (Log Analytics only), "
+                        "or az")
     p.add_argument("--glyphs", choices=("auto", "unicode", "safe"),
                    help="chart and border characters: safe works in every Windows console font (auto: safe on Windows)")
     p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
@@ -84,6 +85,8 @@ def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["doctor"]:  # `acapilot doctor` reads better than a flag
         argv = ["--doctor", *argv[1:]]
+    if argv[:1] == ["fix-certs"]:
+        sys.exit(_fix_certs(argv[1:]))
     if argv[:1] == ["export-ca"]:
         _export_ca(argv[1:])
         return
@@ -121,6 +124,18 @@ def main(argv: list[str] | None = None) -> None:
         print(cfg.note)
     if app.return_code:
         sys.exit(app.return_code)
+
+
+def _fix_certs(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="acapilot fix-certs", description=(
+        "Make the az CLI trust the certificates Windows already trusts (for example a company proxy CA). "
+        "Certificate verification stays on."))
+    parser.add_argument("--check", action="store_true", help="only test; change nothing")
+    parser.add_argument("--output", help="PEM destination (default: ~/.acapilot/ca-bundle.pem)")
+    parser.add_argument("--config", help="config file to update (default: the standard location)")
+    args = parser.parse_args(argv)
+    from .ca_bundle import fix_certs
+    return fix_certs(check_only=args.check, output=args.output, config_path=args.config)
 
 
 def _export_ca(argv: list[str]) -> None:

@@ -18,6 +18,7 @@ import requests
 import truststore
 from requests.adapters import HTTPAdapter
 
+from . import loganalytics as la
 from .constants import API, APPS_QUERY, ARM  # noqa: F401
 from .debug import log_call
 from .models import AppInfo
@@ -78,6 +79,10 @@ class AdaptiveGate:
             if self._ok >= self.GROW_AFTER and self.limit < self.max:
                 self.limit, self._ok = self.limit + 1, 0
                 self._cond.notify()
+
+
+class _MissingTable(AzureError):
+    """Log Analytics: the table (form) asked for does not exist in the workspace."""
 
 
 class ThrottledError(AzureError):
@@ -437,8 +442,9 @@ class AzureClient:
     # Tried in order until one works:
     #   1. the logStreamEndpoint Azure publishes on the replica's container
     #   2. the URL built from the live app's eventStreamEndpoint (what az CLI does)
-    #   3. `az containerapp logs show --follow` as a background process
-    log_mode = "auto"  # auto | rest | az
+    #   3. Log Analytics over our own HTTPS session (works behind a proxy, 2-5 minutes late)
+    #   4. `az containerapp logs show --follow` as a background process
+    log_mode = "auto"  # auto | rest | la | az
 
     def log_stream(self, app: AppInfo, revision: str, replica: str, container: str,
                    tail: int = 200, on_status=None):
@@ -447,7 +453,7 @@ class AzureClient:
         errors: list[str] = []
         if self.log_mode in ("auto", "rest"):
             try:
-                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                token = self._log_token(app.id)
                 for label, url, fmt in self._log_urls(app, revision, replica, container):
                     try:
                         lines, close = self._open_rest_stream(
@@ -463,6 +469,13 @@ class AzureClient:
             except AzureError as exc:
                 errors.append(f"auth token: {exc}")
                 status(f"could not get log stream token: {exc}")
+        if self.log_mode in ("auto", "la"):
+            try:
+                lines, close = self._la_stream("console", app, revision, replica, container, tail, status)
+                return lines, close, la.LABEL
+            except AzureError as exc:
+                errors.append(f"Log Analytics: {exc}")
+                status(f"Log Analytics unavailable: {exc}")
         if self.log_mode in ("auto", "az"):
             status("trying az containerapp logs show…")
             try:
@@ -472,7 +485,7 @@ class AzureClient:
                 errors.append(f"az CLI: {exc}")
         if any("certificate" in error.lower() or "ssl" in error.lower() for error in errors):
             raise AzureError("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                             "`acapilot export-ca` and configure its PEM path as `ca_bundle`.")
+                             "`acapilot fix-certs` (one command; certificate checks stay on).")
         raise AzureError(" | ".join(errors) or "no log source available")
 
     def system_stream(self, app: AppInfo, tail: int = 50, on_status=None):
@@ -484,7 +497,7 @@ class AzureClient:
         errors: list[str] = []
         if self.log_mode in ("auto", "rest"):
             try:
-                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                token = self._log_token(app.id)
                 for label, url in self._event_urls(app):
                     try:
                         lines, close = self._open_rest_stream(self._http, url, token, "", tail, "json")
@@ -493,6 +506,13 @@ class AzureClient:
                         errors.append(f"{label}: {exc}")
             except AzureError as exc:
                 errors.append(f"auth token: {exc}")
+        if self.log_mode in ("auto", "la"):
+            try:
+                lines, close = self._la_stream("system", app, "", "", "", tail, status)
+                return lines, close, la.LABEL
+            except AzureError as exc:
+                errors.append(f"Log Analytics: {exc}")
+                status(f"Log Analytics unavailable: {exc}")
         if self.log_mode in ("auto", "az"):
             status("system events: trying az containerapp logs show --type system…")
             try:
@@ -502,7 +522,7 @@ class AzureClient:
                 errors.append(f"az CLI: {exc}")
         if any("certificate" in error.lower() or "ssl" in error.lower() for error in errors):
             raise AzureError("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                             "`acapilot export-ca` and configure its PEM path as `ca_bundle`.")
+                             "`acapilot fix-certs` (one command; certificate checks stay on).")
         raise AzureError(" | ".join(errors) or "no system event source available")
 
     # ---- one-off reads (no follow) for the diagnosis screen ----------------------------
@@ -515,7 +535,7 @@ class AzureClient:
         errors: list[str] = []
         if self.log_mode in ("auto", "rest"):
             try:
-                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                token = self._log_token(app.id)
                 if kind == "system":
                     urls = self._event_urls(app)
                 else:
@@ -539,6 +559,11 @@ class AzureClient:
                         close()
             except AzureError as exc:
                 errors.append(f"auth token: {exc}")
+        if self.log_mode in ("auto", "la"):
+            try:
+                return self._la_recent(app, kind, revision, replica, container, tail, max_lines)
+            except AzureError as exc:
+                errors.append(f"Log Analytics: {exc}")
         if self.log_mode in ("auto", "az"):
             try:
                 return self._az_recent(app, kind, revision, replica, container, tail, max_lines)
@@ -557,9 +582,9 @@ class AzureClient:
         from concurrent.futures import ThreadPoolExecutor
 
         token, token_error = "", ""
-        if self.log_mode in ("auto", "rest") and any(t[3] for t in targets):
+        if self.log_mode in ("auto", "rest") and any(t[3] for t in targets):  # one token for all replicas
             try:
-                token = _p(self._call("POST", f"{ARM}{app.id}/getAuthToken?api-version={API}").json(), "token")
+                token = self._log_token(app.id)
             except AzureError as exc:
                 token_error = f"auth token: {exc}"
 
@@ -582,6 +607,11 @@ class AzureClient:
                         close()
                 except AzureError as exc:
                     problems.append(str(exc))
+            if self.log_mode in ("auto", "la"):
+                try:
+                    return target, self._la_recent(app, "console", rev, rep, cname, tail, max_lines), ""
+                except AzureError as exc:
+                    problems.append(f"Log Analytics: {exc}")
             if self.log_mode in ("auto", "az"):
                 try:
                     return target, self._az_recent(app, "console", rev, rep, cname, tail, max_lines), ""
@@ -599,6 +629,150 @@ class AzureClient:
                 if error:
                     errors[key] = error
         return lines, errors
+
+    # ---- log stream token (one place, so a 409 is handled the same everywhere) ---------------------------
+    LOG_TOKEN_RETRY_SECONDS = 2.0
+    LOG_TOKEN_CACHE_SECONDS = 50.0
+    LOG_TOKEN_409 = ("Azure could not create a log stream token for this app (409 ErrorGeneratingAuthToken). "
+                     "This usually clears when the app has a running replica; trying Log Analytics next.")
+
+    def _log_token(self, app_id: str) -> str:
+        """The short-lived token for the app's log stream. Retries once on 409, remembers it for ~50 seconds."""
+        cache = self.__dict__.setdefault("_log_tokens", {})
+        hit = cache.get(app_id)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        for attempt in (0, 1):
+            try:
+                token = _p(self._call("POST", f"{ARM}{app_id}/getAuthToken?api-version={API}").json(), "token")
+            except AzureError as exc:
+                if "ErrorGeneratingAuthToken" not in str(exc) and not str(exc).startswith("409"):
+                    raise
+                if attempt == 0:
+                    time.sleep(self.LOG_TOKEN_RETRY_SECONDS)
+                    continue
+                raise AzureError(self.LOG_TOKEN_409) from exc
+            if not token:
+                raise AzureError("Azure returned no log stream token for this app.")
+            cache[app_id] = (time.monotonic() + self.LOG_TOKEN_CACHE_SECONDS, token)
+            return token
+        raise AzureError(self.LOG_TOKEN_409)  # not reached
+
+    def log_token_check(self, app_id: str) -> str:
+        """"" when a log stream token can be obtained, otherwise a plain explanation (never the token)."""
+        try:
+            self._log_token(app_id)
+        except AzureError as exc:
+            return str(exc)
+        return ""
+
+    # ---- Log Analytics: the same logs over our own HTTPS session (no az CLI, no log-stream endpoint) ------
+    LA_POLL_SECONDS = 5.0
+
+    def _la_auth(self) -> dict:
+        with self._lock:
+            tok = self.__dict__.get("_la_tok")
+            if tok is None or tok.expires_on - 300 < time.time():
+                try:
+                    tok = self._cred.get_token(la.SCOPE)
+                except Exception as exc:
+                    raise AzureError(f"No Log Analytics token, run 'az login' ({exc})") from exc
+                self._la_tok = tok
+            return {"Authorization": "Bearer " + tok.token}
+
+    def _la_workspace(self, app: AppInfo) -> str:
+        """The workspace GUID (customerId) the app's environment writes its logs to."""
+        cache = self.__dict__.setdefault("_la_workspaces", {})
+        app_doc = self.app(app.id)
+        env_id = _p(app_doc, "managedEnvironmentId") or _p(app_doc, "environmentId") or ""
+        if not env_id:
+            raise AzureError("Could not find the managed environment of this app.")
+        if env_id in cache:
+            return cache[env_id]
+        env = self._call("GET", f"{ARM}{env_id}?api-version={API}").json()
+        destination, customer = la.workspace_from_environment(env)
+        if destination == "azure-monitor":
+            diag = self._call("GET", f"{ARM}{env_id}/providers/Microsoft.Insights/diagnosticSettings"
+                                     f"?api-version={la.DIAGNOSTIC_API}").json()
+            workspace_id = la.workspace_resource_id(diag)
+            if not workspace_id:
+                raise AzureError("This environment sends logs to Azure Monitor, but no diagnostic setting with a "
+                                 "Log Analytics workspace was found. " + la.NO_WORKSPACE)
+            ws = self._call("GET", f"{ARM}{workspace_id}?api-version={la.WORKSPACE_API}").json()
+            customer = _p(ws, "customerId") or ""
+        if not customer:
+            raise AzureError(la.NO_WORKSPACE)
+        cache[env_id] = customer
+        return customer
+
+    def _la_query(self, workspace: str, kql: str) -> list[dict]:
+        """One KQL query. Raises MissingTable when this table form does not exist in the workspace."""
+        try:
+            resp = self._http.post(la.QUERY_URL.format(workspace=workspace), headers=self._la_auth(),
+                                   json={"query": kql, "timespan": "PT2H"}, timeout=(15, 60))
+        except requests.exceptions.SSLError as exc:
+            raise AzureError("TLS certificate verification failed; Log Analytics skipped") from exc
+        except requests.RequestException as exc:
+            raise AzureError(f"network error at api.loganalytics.io: {exc}") from exc
+        self.calls = getattr(self, "calls", 0) + 1
+        if resp.status_code in (401, 403):
+            raise AzureError(la.NO_ACCESS)
+        if la.is_missing_table(resp.status_code, resp.text):
+            raise _MissingTable(la.error_text(resp.status_code, resp.text))
+        if resp.status_code >= 400:
+            raise AzureError(la.error_text(resp.status_code, resp.text))
+        try:
+            return la.parse_response(resp.json())
+        except ValueError as exc:
+            raise AzureError("Log Analytics returned an answer that is not JSON") from exc
+
+    def _la_rows(self, workspace: str, kind: str, app: AppInfo, revision: str, replica: str, container: str,
+                 tail: int, since: str = "") -> list[dict]:
+        forms = self.__dict__.setdefault("_la_forms", {})
+        known = forms.get((workspace, kind))
+        for form in ([known] if known else la.FORMS):
+            kql = la.build_query(kind, form, app.name, revision, replica, container, tail, since)
+            try:
+                rows = self._la_query(workspace, kql)
+            except _MissingTable:
+                continue
+            forms[(workspace, kind)] = form
+            return rows
+        raise AzureError(la.NO_TABLE)
+
+    def _la_recent(self, app: AppInfo, kind: str, revision: str, replica: str, container: str, tail: int,
+                   max_lines: int) -> list[str]:
+        workspace = self._la_workspace(app)
+        rows = self._la_rows(workspace, kind, app, revision, replica, container, min(tail, max_lines))
+        return [la.to_line(kind, row) for row in rows][-max_lines:]
+
+    def _la_stream(self, kind: str, app: AppInfo, revision: str, replica: str, container: str, tail: int, status):
+        """Open a polling 'stream'. The first query runs now, so problems surface here and the caller can fall back."""
+        workspace = self._la_workspace(app)
+        first = self._la_rows(workspace, kind, app, revision, replica, container, tail)
+        closed = threading.Event()
+        seen = la.Dedupe()
+        if not first:
+            status(la.NO_ROWS)
+
+        def lines():
+            rows, failures = seen.fresh(first), 0
+            while not closed.is_set():
+                for row in rows:
+                    yield la.to_line(kind, row)
+                if closed.wait(self.LA_POLL_SECONDS):
+                    return
+                try:
+                    got = self._la_rows(workspace, kind, app, revision, replica, container,
+                                        500 if seen.last else tail, since=seen.last)
+                    rows = seen.fresh(got)
+                    failures = 0
+                except AzureError as exc:
+                    failures += 1
+                    rows = []
+                    if failures >= 3:
+                        raise AzureError(f"Log Analytics stopped answering: {exc}") from exc
+        return lines(), closed.set
 
     def _event_urls(self, app: AppInfo):
         try:
@@ -690,8 +864,12 @@ class AzureClient:
     def _az_environment(self) -> dict[str, str]:
         env = os.environ.copy()
         bundle = getattr(self, "ca_bundle", None) or env.get("ACAPILOT_CA_BUNDLE") or env.get("REQUESTS_CA_BUNDLE")
+        if not bundle:
+            from .ca_bundle import DEFAULT_PATH  # written by `acapilot fix-certs`
+            if DEFAULT_PATH.is_file():
+                bundle = str(DEFAULT_PATH)
         if bundle:
-            env["REQUESTS_CA_BUNDLE"] = bundle
+            env["REQUESTS_CA_BUNDLE"] = bundle   # the az CLI trusts this PEM; verification stays on
         return env
 
     # ---- metrics and activity log for one app (fetched only for the selected app) ------------------------
@@ -719,6 +897,49 @@ class AzureClient:
             if not url:
                 break
         return events
+
+    DETECTOR_APIS = ("2024-03-01", "2025-02-02-preview")   # first one that lists detectors wins
+
+    def diagnostic_detectors(self, app_id: str, max_detectors: int = 12) -> list[dict]:
+        """Azure's own diagnostics for one app: list the detectors, then read each (raw JSON documents).
+
+        A detector that cannot be read is skipped; throttling ends the reading quietly with what we have.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        listing, api, last = None, self.DETECTOR_APIS[0], None
+        for api in self.DETECTOR_APIS:
+            try:
+                listing = self._call("GET", f"{ARM}{app_id}/detectors", params={"api-version": api}).json()
+                break
+            except (AuthExpiredError, CliMissingError):
+                raise
+            except AzureError as exc:
+                last = exc
+        if listing is None:
+            raise AzureError(f"Azure diagnostics are not available for this app: {last}")
+        items = listing if isinstance(listing, list) else listing.get("value") or []
+        names = []
+        for item in items:
+            name = str(item.get("name") or "").rsplit("/", 1)[-1] if isinstance(item, dict) else ""
+            if name:
+                names.append(name)
+        names = names[:max_detectors]
+        stop = threading.Event()
+
+        def one(name: str):
+            if stop.is_set():
+                return None
+            try:
+                return self._call("GET", f"{ARM}{app_id}/detectors/{name}", params={"api-version": api}).json()
+            except ThrottledError:
+                stop.set()
+            except AzureError:
+                pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return [doc for doc in pool.map(one, names) if isinstance(doc, dict)]
 
     def probe_https(self, url: str) -> None:
         """Complete a verified TLS handshake; any HTTP status is sufficient for this diagnostic."""

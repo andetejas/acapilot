@@ -182,8 +182,35 @@ class Change:
         return self.when.astimezone(IST).strftime("%d %b %H:%M IST")
 
 
-def who_is(caller: str, claims: dict | None) -> tuple[str, str]:
-    """(display value, kind) for an activity-log caller. Pipelines sign in as service principals (a GUID)."""
+_SHORT_ID = re.compile(r"^[0-9a-f]{8}$", re.I)
+
+
+def pipeline_name(names: dict | None, ident: str) -> str:
+    """The configured name for a pipeline id: a full GUID (any case) or its first 8 characters. '' if unmapped."""
+    ident = (ident or "").strip().lower()
+    if not names or not (_GUID.match(ident) or _SHORT_ID.match(ident)):
+        return ""
+    for key, value in names.items():
+        key, text = str(key).strip().lower(), str(value or "").strip()
+        if text and key and (key == ident or (len(key) == 8 and key == ident[:8])):
+            return text
+    return ""
+
+
+def pipeline_label(names: dict | None, ident: str) -> str:
+    """'ADO billing release (pipeline 4b427351)' for a mapped id, otherwise ''."""
+    name = pipeline_name(names, ident)
+    return f"{name} (pipeline {ident.strip()[:8].lower()})" if name else ""
+
+
+def translate_deployer(value: str, names: dict | None) -> str:
+    """A deployedBy value that is itself a mapped GUID / 8-character id becomes its pipeline name; else unchanged."""
+    return pipeline_label(names, value) or value
+
+
+def who_is(caller: str, claims: dict | None, names: dict | None = None) -> tuple[str, str]:
+    """(display value, kind) for an activity-log caller. Pipelines sign in as service principals (a GUID).
+    `names` is the optional [pipelines] map from config.toml."""
     caller = (caller or "").strip()
     claims = claims or {}
     if claims.get("xms_mirid") or "managedidentit" in str(claims.get("xms_az_rid", "")).lower():
@@ -191,11 +218,11 @@ def who_is(caller: str, claims: dict | None) -> tuple[str, str]:
     if "@" in caller:
         return caller, "user"
     if _GUID.match(caller) or claims.get("idtyp") == "app" or claims.get("appidacr") in ("1", "2"):
-        return f"pipeline (service principal {caller[:8]})", "pipeline"
+        return pipeline_label(names, caller) or f"pipeline (service principal {caller[:8]})", "pipeline"
     return (caller, "user") if caller else ("unknown", "unknown")
 
 
-def parse_activity(events: list[dict]) -> list[Change]:
+def parse_activity(events: list[dict], names: dict | None = None) -> list[Change]:
     """Activity-log events -> one Change per operation (its final status), newest first."""
     by_operation: dict[str, Change] = {}
     for event in events or []:
@@ -205,7 +232,7 @@ def parse_activity(events: list[dict]) -> list[Change]:
         when = parse_time(str(event.get("eventTimestamp") or ""))
         if not what or status not in FINAL or when is None:
             continue
-        who, kind = who_is(str(event.get("caller") or ""), event.get("claims"))
+        who, kind = who_is(str(event.get("caller") or ""), event.get("claims"), names)
         key = str(event.get("correlationId") or event.get("operationId") or f"{operation}{when.isoformat()}")
         change = Change(when, who, kind, what, status)
         if key not in by_operation or when > by_operation[key].when:

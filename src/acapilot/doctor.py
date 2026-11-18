@@ -23,6 +23,10 @@ from .crash import crash_dir, redact
 PASS, WARN, FAIL, INFO, SKIP = "pass", "warn", "fail", "info", "skip"
 MIN_AZ = (2, 60, 0)
 GRAPH_COUNT = "resources | where type =~ 'microsoft.app/containerapps' | summarize apps = count()"
+GRAPH_FIRST_APP = ("resources | where type =~ 'microsoft.app/containerapps' | project id | take 1")
+TLS_FIX = ("Run: acapilot fix-certs  (it exports the certificates Windows already trusts, including your "
+           "company proxy's, for the az CLI and checks the result). Then run acapilot doctor again. "
+           "Certificate verification stays ON; do not turn it off.")
 GRAPH_LOG_ENDPOINT = """resources
 | where type =~ 'microsoft.app/containerapps'
 | where isnotempty(properties.eventStreamEndpoint)
@@ -69,7 +73,7 @@ class Doctor:
 
     def checks(self) -> Iterator[Check]:
         for name in ("acapilot", "config", "certificates", "az_cli", "sign_in", "azure_access", "container_apps",
-                     "log_host", "chocolatey", "update_source", "terminal", "crash_logs"):
+                     "log_host", "log_token", "chocolatey", "update_source", "terminal", "crash_logs"):
             try:
                 result = getattr(self, f"check_{name}")()
             except Exception as exc:  # a check must never stop the others
@@ -145,6 +149,8 @@ class Doctor:
         result = self._az("account", "show", "--output", "json", timeout=60)
         if result.returncode:
             text = (result.stderr or result.stdout or "").strip()
+            if "certificate" in text.lower() or "ssl" in text.lower():
+                return Check("Azure sign-in", FAIL, redact(text)[:200], TLS_FIX)
             return Check("Azure sign-in", FAIL, redact(text)[:200] or "not signed in", "Run  acapilot --login")
         data = json.loads(result.stdout or "{}")
         self.signed_in = True
@@ -160,9 +166,9 @@ class Doctor:
         except Exception as exc:
             text = redact(str(exc))
             if "certificate" in text.lower() or "ssl" in text.lower():
-                fix = ("Check that this device trusts its corporate proxy CA. Ask IT to deploy it to the system "
-                       "trusted root store (Windows: the Windows trusted root store); if that is not possible, "
-                       "configure its approved PEM file with ca_bundle.")
+                fix = ("Check that this device trusts its corporate proxy CA (the system trusted root store; ask IT "
+                       "to deploy it). Then run: acapilot fix-certs. If IT gives you a PEM file, set it as "
+                       "ca_bundle. Certificate verification stays ON.")
             elif "sign-in" in text.lower() or "az login" in text.lower():
                 fix = "Run  acapilot --login"
             else:
@@ -210,11 +216,30 @@ class Doctor:
             text = redact(str(exc))
             if "certificate" in text.lower() or "ssl" in text.lower():
                 return Check("ACA log host", FAIL, f"verified TLS handshake failed: {text[:180]}",
-                             "On Windows, run `acapilot export-ca`, set the printed PEM path as `ca_bundle` "
-                             "in your config, then run `acapilot doctor` again. Certificate checks stay enabled.")
+                             TLS_FIX)
             return Check("ACA log host", WARN, f"TLS probe failed: {text[:180]}",
                          "Check VPN/proxy connectivity, then retry `acapilot doctor`.")
         return Check("ACA log host", PASS, "verified TLS handshake succeeded")
+
+    def check_log_token(self) -> Check | None:
+        if not self.client or not self.subscriptions:
+            return None
+        token_check = getattr(self.client, "log_token_check", None)
+        if not token_check:
+            return None
+        ids = [s["subscriptionId"] for s in self.subscriptions if s.get("subscriptionId")]
+        rows = self.client.graph(GRAPH_FIRST_APP, ids)
+        app_id = (rows[0] if rows else {}).get("id")
+        if not app_id:
+            return None
+        problem = redact(str(token_check(app_id) or ""))
+        if not problem:
+            return Check("Log stream token", PASS, "Azure issued a log stream token for the first app")
+        fix = ("Azure sometimes returns 409 ErrorGeneratingAuthToken for apps without a running replica. "
+               "acapilot falls back to Log Analytics, then the az CLI.")
+        if "certificate" in problem.lower() or "ssl" in problem.lower():
+            fix = TLS_FIX
+        return Check("Log stream token", WARN, problem[:200], fix)
 
     def check_chocolatey(self) -> Check | None:
         if self.system != "Windows":

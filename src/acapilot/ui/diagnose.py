@@ -10,8 +10,10 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Static
 
+from .. import detectors as dt
 from .. import evidence as ev
-from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_SCOPE, C_WARN
+from .. import masking
+from ..branding import C_ALERT, C_KEY, C_LABEL, C_MUTED, C_OK, C_SCOPE, C_WARN
 from ..constants import STYLE
 from ..diagnose import CRITICAL, HIGH, INFO, LOW, OK, WARNING, Finding, analyze, report_text
 from ..logs import LogStyler
@@ -32,6 +34,35 @@ def error_lines(raw_lines: list[str], limit: int = 8) -> list[str]:
         if level == "error" and text.plain.strip():
             kept.append(text.plain)
     return kept[-limit:]
+
+
+DETECTOR_STYLE = {dt.CRITICAL: C_ALERT, dt.WARNING: C_WARN, dt.INFO: C_KEY, dt.OK: C_OK, dt.UNKNOWN: C_MUTED}
+
+
+def read_detectors(az, app_id: str) -> list[dt.Detector]:
+    """Azure's own detectors for one app, parsed and sorted worst first. Raises AzureError with a plain reason."""
+    return dt.sort_detectors([dt.parse_detector(doc) for doc in az.diagnostic_detectors(app_id)])
+
+
+def detector_text(detectors: list[dt.Detector] | None, error: str = "") -> Text:
+    """The "Azure diagnostics" section; empty while still loading."""
+    t = Text()
+    if detectors is None and not error:
+        return t
+    t.append("Azure diagnostics\n", style=f"bold {C_LABEL}")
+    if error:
+        t.append(f"   Azure diagnostics unavailable: {error}\n", style="dim")
+        return t
+    if not detectors:
+        t.append("   Azure reported no detectors for this app.\n", style="dim")
+    for d in detectors or []:
+        color = DETECTOR_STYLE.get(d.status, C_MUTED)
+        t.append(f" {dt.SYMBOL.get(d.status, '○')} ", style=f"bold {color}")
+        t.append(d.name, style="bold")
+        if d.summary:
+            t.append(f"   {d.summary}", style=color if d.status in (dt.CRITICAL, dt.WARNING) else "dim")
+        t.append("\n")
+    return t
 
 
 MAX_LOG_REPLICAS = 6   # containers read per investigation; the most suspicious first
@@ -133,6 +164,8 @@ class DiagnoseScreen(K9sScreen):
         self.checked = ""
         self._base: dict | None = None      # Azure state from the last full check, reused by log polls
         self._targets: list = []
+        self.detectors: list[dt.Detector] | None = None   # Azure's own diagnostics; None until read
+        self.detector_error = ""
 
     @property
     def CRUMBS(self):
@@ -151,6 +184,7 @@ class DiagnoseScreen(K9sScreen):
         self.set_frame("why", self.target.name)
         self._message("checking revisions, replicas, system events and container output of all replicas…")
         self.load()
+        self.load_detectors()
         self.set_interval(POLL_SECONDS, self._poll)
 
     @property
@@ -169,6 +203,7 @@ class DiagnoseScreen(K9sScreen):
                 ("Status", a.status, STYLE.get(a.status, "")),
                 ("Findings", str(len([f for f in self.findings if f.severity != OK])) if self.findings else "…",
                  f"bold {C_ALERT}" if worst == CRITICAL else f"bold {C_OK}"),
+                ("Azure", dt.headline(self.detectors)[7:] if self.detectors is not None else "…", "dim"),
                 ("Checked", self.checked or "…", "dim")]
 
     def _message(self, text: str, style: str = "dim") -> None:
@@ -190,6 +225,21 @@ class DiagnoseScreen(K9sScreen):
             call(self.app._pet_react, "error", 5.0)
             return
         call(self._show, findings, self._checked_text(data))
+
+    @work(thread=True, exclusive=True, group="diagnose-detectors", exit_on_error=False)
+    def load_detectors(self) -> None:
+        """Azure's own diagnostics, read next to the evidence collection and never blocking it."""
+        try:
+            found, error = read_detectors(self.app.az, self.target.id), ""
+        except Exception as exc:
+            found, error = None, str(exc) or exc.__class__.__name__
+        self.app.call_from_thread(self._detectors_ready, found, error)
+
+    def _detectors_ready(self, found: list[dt.Detector] | None, error: str) -> None:
+        self.detectors, self.detector_error = found, error
+        if self.findings:
+            self._show(self.findings, self.checked, True)
+        self.refresh_chrome()
 
     def _poll(self) -> None:
         if self._base is not None and self._targets and self.app.screen is self:
@@ -246,10 +296,12 @@ class DiagnoseScreen(K9sScreen):
                 logs_hint_shown = True
                 t.append(f"   press l for the logs of {f.target[2]} in {f.target[1]}\n", style=f"bold {C_KEY}")
             t.append("\n")
+        t.append_text(detector_text(self.detectors, self.detector_error))
         self.query_one("#diag", Static).update(t)
         problems = [f for f in findings if f.severity in (CRITICAL, WARNING)]
         self.set_frame("why", self.target.name, len(problems))
-        self.query_one("#frame").border_subtitle = checked
+        azure = dt.headline(self.detectors) if self.detectors else ""
+        self.query_one("#frame").border_subtitle = f"{azure} · {checked}" if azure else checked
         if not polled:
             self.app._pet_react("error" if problems else "success", 4.0)
         self.refresh_chrome()
@@ -257,7 +309,9 @@ class DiagnoseScreen(K9sScreen):
     # ---- actions
     def action_reload(self) -> None:
         self._message("checking again…")
+        self.detectors, self.detector_error = None, ""
         self.load()
+        self.load_detectors()
 
     def action_logs(self) -> None:
         target = next((f.target for f in self.findings if f.target and f.target[1]), None)
@@ -270,4 +324,13 @@ class DiagnoseScreen(K9sScreen):
         if not self.findings:
             self.app.notify("Still checking…", severity="warning")
             return
-        self.app.copy_text(report_text(self.target, self.findings), "diagnosis report")
+        self.app.copy_text(self.report(), "diagnosis report")
+
+    def report(self) -> str:
+        """The copied report: acapilot's findings, then Azure's detectors, all passed through masking."""
+        text = report_text(self.target, self.findings)
+        if self.detectors:
+            text += "\n" + "\n".join(dt.report_lines(self.detectors)) + "\n"
+        elif self.detector_error:
+            text += f"\nAzure diagnostics unavailable: {self.detector_error}\n"
+        return masking.redact(text)

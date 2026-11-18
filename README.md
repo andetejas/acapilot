@@ -169,7 +169,7 @@ first thing to run when acapilot does not work for a teammate.
 ✔ PASS  Azure sign-in            you@example.com · default subscription DEMO-NONPROD
 ✖ FAIL  Azure access             Network error: SSLError certificate verify failed
                                  → Check that the AVD trusts its corporate proxy CA. Ask IT to deploy it to
-                                   the Windows trusted root store, or run `acapilot export-ca` and configure its PEM with ca_bundle.
+                                   the Windows trusted root store, or run `acapilot fix-certs` (certificate checks stay on).
 ```
 
 ### When something goes wrong
@@ -378,7 +378,7 @@ ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate
 glyphs = "auto"                          # auto | unicode | safe (see below)
 ```
 
-Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`.
+Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`, `pipelines`.
 
 **Characters (`glyphs`):** Consolas and Lucida Console, the usual fonts in the Windows console and on Azure Virtual
 Desktop, cannot draw the thin block characters used for charts, button edges and scroll bars; they show as boxes
@@ -391,13 +391,28 @@ charts.
 Keys: `label value key action scope alert ok border warn deploying stopped muted app system background surface
 panel hover focus selection`.
 
+**Logs (`logs`):** `auto` (default) tries the live REST stream, then the environment's Log Analytics workspace, then
+the `az` CLI. `la` uses Log Analytics only: it uses acapilot's own HTTPS connection, so it works behind a proxy, but
+lags by about 2-5 minutes (the source line says "Log Analytics, ~2-5 min delay") and needs the Log Analytics Reader
+role on the workspace. A 409 `ErrorGeneratingAuthToken` from Azure is retried once, then the fallbacks continue.
+
+**Pipeline names (`[pipelines]`):** CI/CD runs sign in as service principals. Map one to a readable name by its GUID
+or first 8 characters; it is shown in Changes (`m`) and the preview instead of "pipeline (service principal 4b427351)".
+The BY column still shows `CI`.
+
+```toml
+[pipelines]
+4b427351 = "ADO billing release"
+"4b427351-0000-4000-8000-00000000abcd" = "ADO billing release"
+```
+
 ```text
 acapilot [options]
   -e, --env TEXT              Start filtered to matching environments
   -s, --subscription VALUE    Limit subscriptions; repeatable
       --refresh SECONDS       Refresh interval, minimum 10
       --parallel N            Concurrent Azure calls (default 4, maximum 32)
-      --logs auto|rest|az     Log source
+      --logs auto|rest|la|az  Log source (la = Log Analytics only)
       --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
       --glyphs auto|unicode|safe  Characters for charts and borders (safe: Windows console fonts)
       --exec auto|window|inline
@@ -410,6 +425,7 @@ acapilot [options]
       --debug [PATH]          Write Azure call diagnostics
       --mock                  Offline sample data
       --doctor                Check the setup and exit (same as: acapilot doctor)
+      fix-certs [--check]     Make the az CLI trust the CAs Windows trusts (verification stays on)
       export-ca [--output]    Export Windows' trusted CAs to a PEM file
       --login / --logout      Manage the Azure CLI session and exit
       --version               Print the version
@@ -417,10 +433,12 @@ acapilot [options]
 
 **Certificate trust:** acapilot verifies HTTPS using the operating system's trusted certificate store by default.
 On Windows this includes certificates deployed by AVD or company device policy. If the approved proxy CA is not
-available to the app or Azure CLI, run `acapilot export-ca`, set the printed PEM path as `ca_bundle`, and run
-`acapilot doctor` again. The configured bundle is passed to acapilot's `az` log fallback as well. You can also
+available to the app or Azure CLI, run `acapilot fix-certs`: it exports the certificates Windows trusts to
+`~/.acapilot/ca-bundle.pem`, sets `ca_bundle` in your config and tests `https://management.azure.com/` with
+verification on (`--check` only tests). To undo, delete the `ca_bundle` line. Then run `acapilot doctor` again. The configured bundle is passed to acapilot's `az` log fallback as well. You can also
 point acapilot at an IT-provided PEM with `--ca-bundle`, `ca_bundle` or `ACAPILOT_CA_BUNDLE`
-(`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification.
+(`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification; a self-signed certificate does not help,
+because it is not the proxy's certificate.
 
 **Deployment attribution:** the `BY` column shows a short name for who deployed each app:
 up to four letters of the first name (`Alex`, `Sam`), with the surname initial when two people share it (`AleL`,

@@ -86,7 +86,7 @@ def test_doctor_probes_aca_log_host_and_explains_tls_failure(tmp_path):
     failed = results(client=FakeClient(endpoint="https://westeurope.azurecontainerapps.dev",
                                        probe_error=OSError("certificate verify failed")), tmp_path=tmp_path)
     assert failed["ACA log host"].status == doctor.FAIL
-    assert "acapilot export-ca" in failed["ACA log host"].fix
+    assert "acapilot fix-certs" in failed["ACA log host"].fix
 
 
 def test_old_cli_no_apps_and_unknown_subscription_filter_are_warnings(tmp_path):
@@ -157,3 +157,42 @@ def test_cli_accepts_doctor_as_a_word(monkeypatch):
     except SystemExit as exc:
         assert exc.code == 0
     assert seen == {"mock": True}
+
+
+class TokenClient(FakeClient):
+    def __init__(self, answer="", **kw):
+        super().__init__(**kw)
+        self.answer, self.asked = answer, []
+
+    def graph(self, query, subs):
+        if query == doctor.GRAPH_FIRST_APP:
+            return [{"id": "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.App/containerApps/demo"}]
+        return super().graph(query, subs)
+
+    def log_token_check(self, app_id):
+        self.asked.append(app_id)
+        return self.answer
+
+
+def test_log_stream_token_check_passes(tmp_path):
+    client = TokenClient("")
+    r = results(client=client, tmp_path=tmp_path)
+    assert r["Log stream token"].status == doctor.PASS and client.asked
+
+
+def test_log_stream_token_check_warns_with_fallback_text(tmp_path):
+    r = results(client=TokenClient("409 ErrorGeneratingAuthToken"), tmp_path=tmp_path)
+    assert r["Log stream token"].status == doctor.WARN
+    assert "falls back to Log Analytics, then the az CLI" in r["Log stream token"].fix
+
+
+def test_log_stream_token_check_absent_without_method(tmp_path):
+    assert "Log stream token" not in results(client=FakeClient(), tmp_path=tmp_path)
+
+
+def test_tls_fix_text_never_suggests_disabling_verification(tmp_path):
+    answers = dict(AZ_OK, account=(1, "SSL: CERTIFICATE_VERIFY_FAILED"))
+    r = results(answers=answers, tmp_path=tmp_path)
+    fix = r["Azure sign-in"].fix
+    assert "acapilot fix-certs" in fix and "verify=False" not in fix and "disable" not in fix.lower().replace(
+        "do not turn it off", "")

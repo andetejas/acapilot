@@ -272,6 +272,7 @@ class AppsScreen(K9sScreen):
                             ("envType", "env_type"), ("containerCount", "container_count"),
                             ("deployedBy", "deployed_by"))}
                         app = AppInfo.from_graph(graph_row)
+                        app.deployed_by = insights.translate_deployer(app.deployed_by, self._pipelines())
                         app.status = item.get("status", PENDING)
                         app.replicas = item.get("replicas")
                         app.cached_deployed = item.get("deployed", "")
@@ -315,6 +316,10 @@ class AppsScreen(K9sScreen):
 
         previous = self.by_id
         apps = sorted((AppInfo.from_graph(r) for r in rows), key=lambda a: (a.env, a.name))
+        names = self._pipelines()
+        if names:
+            for a in apps:
+                a.deployed_by = insights.translate_deployer(a.deployed_by, names)
         fields = inventory_cache.FIELDS
         if len(apps) != len(previous) or any(
                 app.id not in previous or any(getattr(app, field) != getattr(previous[app.id], field)
@@ -700,10 +705,15 @@ class AppsScreen(K9sScreen):
             self._deployer_tried.add(app.id)
             self.fetch_deployer(app)
 
+    def _pipelines(self) -> dict:
+        """The [pipelines] name map from config.toml ({} when absent or not a table)."""
+        names = getattr(getattr(self.app, "config", None), "pipelines", None)
+        return names if isinstance(names, dict) else {}
+
     @work(thread=True, group="deployers", exit_on_error=False)
     def fetch_deployer(self, app: AppInfo) -> None:
         try:
-            who = insights.last_deployer(insights.parse_activity(self.app.az.activity(app.id)))
+            who = insights.last_deployer(insights.parse_activity(self.app.az.activity(app.id), self._pipelines()))
         except Exception:
             return  # no access to the activity log, or Azure busy: BY stays "-"
         if who:

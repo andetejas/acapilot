@@ -7,7 +7,7 @@ Everything is optional. Command line flags always win over the file.
     parallel = 4                # concurrent Azure calls; higher is faster but hits throttling sooner
     shell = "sh"
     exec = "auto"               # auto | window | inline
-    logs = "auto"               # auto | rest | az
+    logs = "auto"               # auto | rest | la | az
     subscriptions = []        # empty means all subscriptions; set explicit names or IDs to narrow scope
     read_only = ["*prd*", "*prod*"]   # environments where writes are blocked
     show_secrets = true         # allow revealing secret values at all
@@ -18,11 +18,15 @@ Everything is optional. Command line flags always win over the file.
     [theme]
     label = "#f0a45d"
     border = "#2f81f7"
+
+    [pipelines]                 # names for CI/CD service principals (full GUID or its first 8 characters)
+    4b427351 = "ADO billing release"
 """
 from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from dataclasses import dataclass, field
 
 try:  # Python 3.11+
@@ -33,6 +37,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10
     except ModuleNotFoundError:
         tomllib = None
 
+_GUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 DEFAULT_READ_ONLY = ["*prd*", "*prod*", "*production*"]
 
 
@@ -53,6 +58,7 @@ class Config:
     update_source: str = ""
     glyphs: str = "auto"
     theme: dict = field(default_factory=dict)
+    pipelines: dict = field(default_factory=dict)   # {service principal GUID or its first 8 characters: name}
     path: str = ""
     note: str = ""
 
@@ -64,8 +70,9 @@ class Config:
 
 KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
-              "status_refresh": int, "update_source": str, "glyphs": str, "theme": dict}
-CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "az"),
+              "status_refresh": int, "update_source": str, "glyphs": str, "theme": dict,
+              "pipelines": dict}
+CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
            "glyphs": ("auto", "unicode", "safe")}
 
 
@@ -81,6 +88,20 @@ def _as_bool(value) -> bool:
     if isinstance(value, bool):
         return value
     raise TypeError("not true/false")
+
+
+def pipeline_issues(names) -> list[str]:
+    """Mistakes in a [pipelines] map: empty names, keys that are not a GUID or 8 hex characters."""
+    if not isinstance(names, dict):
+        return []
+    issues = []
+    for key, value in names.items():
+        k = str(key).strip()
+        if not isinstance(value, str) or not value.strip():
+            issues.append(f"[pipelines] '{k}' needs a name in quotes, not {value!r}")
+        if not re.fullmatch(r"[0-9a-fA-F]{8}", k) and not _GUID_RE.match(k):
+            issues.append(f"[pipelines] key '{k}' should be a service principal GUID or its first 8 hex characters")
+    return issues
 
 
 def check(data: dict) -> list[str]:
@@ -100,6 +121,8 @@ def check(data: dict) -> list[str]:
             issues.append(f"'{key}' should be text in quotes, not {value!r}")
         elif kind is dict and not isinstance(value, dict):
             issues.append(f"'{key}' should be a [{key}] table")
+        elif key == "pipelines":
+            issues.extend(pipeline_issues(value))
         elif key in CHOICES and value not in CHOICES[key]:
             issues.append(f"'{key}' should be one of {', '.join(CHOICES[key])}, not {value!r}")
     return issues
@@ -171,6 +194,9 @@ def load(path: str | None = None) -> Config:
     if not isinstance(data.get("theme", {}), dict):
         data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
+    if isinstance(data.get("pipelines"), dict):
+        cfg.pipelines = {str(k).strip(): v.strip() for k, v in data["pipelines"].items()
+                         if isinstance(v, str) and v.strip()}
     return cfg
 
 
@@ -180,7 +206,7 @@ refresh = 30
 parallel = 4             # concurrent Azure calls (max 32)
 shell = "sh"
 exec = "auto"            # auto | window | inline
-logs = "auto"            # auto | rest | az
+logs = "auto"            # auto | rest | la | az
 # HTTPS uses the operating system's trust store. Set a PEM bundle only when needed.
 # REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE can share the same trust setting with other tools.
 ca_bundle = ""
@@ -202,6 +228,11 @@ glyphs = "auto"          # auto | unicode | safe
 # app system background surface panel hover focus selection
 # label = "#f0a45d"
 # border = "#2f81f7"
+
+[pipelines]
+# Show a name instead of "pipeline (service principal 4b427351)". Key: the service principal's GUID or its
+# first 8 characters (see the Changes screen, <m>).
+# 4b427351 = "ADO billing release"
 '''
 
 

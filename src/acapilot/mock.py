@@ -140,6 +140,28 @@ class MockAzure:
     def probe_https(self, url):
         """Mock mode makes no network calls, so every host is reachable."""
 
+    def diagnostic_detectors(self, app_id, max_detectors=12):
+        """Four demo detectors in the shape of the Microsoft.App diagnostics resource."""
+        time.sleep(0.05)
+
+        def doc(ident, name, category, description, status_id, message):
+            return {"id": f"{app_id}/detectors/{ident}", "name": ident, "properties": {
+                "metadata": {"id": ident, "name": name, "category": category, "description": description},
+                "dataset": [{"table": {"columns": [{"columnName": "Status"}, {"columnName": "Message"}],
+                                       "rows": [[status_id, message]]},
+                             "renderingProperties": {"type": 7, "title": name}}]}}
+        return [
+            doc("containerAppStartupFailures", "Container startup failures", "Availability and Performance",
+                "Containers that exited or failed their probes while starting.", 0,
+                "3 containers exited with code 1 in the last 24 hours."),
+            doc("memoryUsage", "High memory usage", "Availability and Performance",
+                "Replicas close to their memory limit.", 1, "One replica used over 85% of its memory limit."),
+            doc("scaling", "Scaling", "Configuration and Management", "Scale rule and replica count.", 3,
+                "No scaling problems were detected."),
+            doc("networking", "Ingress and networking", "Configuration and Management", "Ingress reachability.", 3,
+                "No networking problems were detected."),
+        ][:max_detectors]
+
     def subscriptions(self, max_age=60.0):
         return [
             {"subscriptionId": "0000-mock", "displayName": "DEMO-NONPROD (mock)"},
@@ -300,6 +322,9 @@ class MockAzure:
                                   "ReplicaName": f"{app.latest}-7f9c0", "Reason": reason, "Msg": msg})
                 closed.wait(0.6)
         return lines(), closed.set, "mock (system)"
+
+    def log_token_check(self, app_id):
+        return ""
 
     def log_stream(self, app, revision, replica, container, tail=200, on_status=None):
         closed = threading.Event()

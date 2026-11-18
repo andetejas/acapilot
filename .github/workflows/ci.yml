@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to the same branch cancels the run that is still going (saves minutes and waiting).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -24,10 +29,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev]"
       - run: ruff check src tests
-      # Coverage may not drop below 75% (about 79% at 0.1.6); raise the bar as tests are added.
-      - run: pytest --cov=acapilot --cov-report=term-missing --cov-fail-under=75
+      # Coverage may not drop below 75% (about 85% at 0.1.10). The UI tests mostly wait, so they run in parallel
+      # (-n 4 even on 2-core runners): about 1 minute instead of 3-4.
+      - run: pytest -n 4 --dist load --cov=acapilot --cov-report=term-missing --cov-fail-under=75
 
   shellcheck:
     runs-on: ubuntu-latest   # shellcheck is preinstalled on GitHub's Ubuntu runners

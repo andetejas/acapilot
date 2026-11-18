@@ -6,9 +6,26 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Logs work behind a corporate proxy:** if the live log stream is blocked, acapilot reads container and system logs
+  from the environment's Log Analytics workspace over its own HTTPS connection (source label "Log Analytics, ~2-5 min
+  delay"). Order: live stream, Log Analytics, `az` CLI. New `logs = "la"` / `--logs la` for Log Analytics only.
+- **409 ErrorGeneratingAuthToken** is retried once, the token is cached for 50 seconds, and the fallbacks now continue
+  with a plain explanation instead of stopping.
+- **`acapilot fix-certs`** (`--check`, `--output`): exports the CAs Windows trusts, sets `ca_bundle`, and verifies with
+  a real HTTPS request. Certificate verification stays on. The `az` fallback uses `~/.acapilot/ca-bundle.pem`
+  automatically when no `ca_bundle` is set. TLS messages now point to this command.
+- **`acapilot doctor`** gets a "Log stream token" check; its certificate checks point to `fix-certs`.
+- **`[pipelines]` name map** in config.toml: a CI/CD service principal (full GUID or first 8 characters) shows as a
+  readable name in Changes, the last-update line and the preview; a `deployedBy` tag holding a mapped id is translated
+  too. The BY column still shows `CI`. Mistakes in the map appear in the config note.
+- **Azure's own diagnostics in "Why is it failing?" (`w`):** detectors from "Diagnose and solve problems" appear as
+  ok / warning / critical verdicts next to acapilot's findings, in the header and in the copied report (`y`). They load
+  in the background and never slow the check down.
+- Tests for the log-streaming and request code: `azure.py` coverage went from 61% to 95%.
+
 ## 0.1.9
 
-- Automated release from merged main changes.
+- The portable Windows installer (`install.ps1 -Portable`) upgrades an existing per-user install correctly.
 
 ## 0.1.8
 

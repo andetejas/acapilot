@@ -135,7 +135,8 @@ def test_log_tails_reads_all_replicas_with_one_token_call(monkeypatch):
     targets = [("v1", "r1", "api", "https://x/r1/logstream"), ("v1", "r2", "api", "https://x/r2/logstream"),
                ("v1", "r3", "worker", "https://x/r3/logstream")]
     lines, errors = az.log_tails(app_info(), targets)
-    assert len(calls) == 1 and calls[0].endswith("getAuthToken?api-version=" + azure_mod.API)
+    token_calls = [url for url in calls if "getAuthToken" in url]       # (Log Analytics lookups are other calls)
+    assert len(token_calls) == 1 and token_calls[0].endswith("getAuthToken?api-version=" + azure_mod.API)
     assert lines[("v1", "r1", "api")] == ["api-line1", "api-line2"]
     assert lines[("v1", "r3", "worker")] == ["worker-line1", "worker-line2"]
     assert lines[("v1", "r2", "api")] == [] and "replica gone" in errors[("v1", "r2", "api")]
