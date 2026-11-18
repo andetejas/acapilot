@@ -26,6 +26,9 @@ SIZES = {"safe-120x36": ("safe", (120, 36)), "unicode-180x46": ("unicode", (180,
 @pytest.fixture(autouse=True)
 def static_mode(monkeypatch):
     monkeypatch.setenv("ACAPILOT_STATIC", "1")
+    # The header shows the version, which every release changes: pin it so a release never breaks the baselines.
+    monkeypatch.setattr("acapilot.ui.apps.VERSION", "0.0.0")
+    monkeypatch.setattr("acapilot.ui.app.__version__", "0.0.0")
     yield
     glyphs.configure("auto")
 

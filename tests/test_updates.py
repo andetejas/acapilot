@@ -6,6 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from test_ui import wait_until
 
 from acapilot import updates
 from acapilot.cli import build_parser, resolve
@@ -111,7 +112,7 @@ def test_header_shows_pending_update_and_u_key_is_wired():
             assert "0.1.8" in version and "U" in version
             before = len(app._notifications)
             await pilot.press("U")
-            await pilot.pause(0.3)
+            await wait_until(pilot, lambda: len(app._notifications) > before)
             assert len(app._notifications) > before  # mock mode explains what would happen
     asyncio.run(scenario())
 
@@ -146,7 +147,7 @@ def test_manual_check_says_what_it_found(monkeypatch):
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(1.0)
             app.check_for_updates(manual=True)
-            await pilot.pause(0.5)
+            await wait_until(pilot, lambda: expect in " ".join(n.message for n in app._notifications))
             messages = " ".join(n.message for n in app._notifications)
             assert expect in messages, messages
             return app
@@ -175,13 +176,15 @@ def test_u_asks_for_the_package_folder_and_saves_it(tmp_path, monkeypatch):
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(1.0)
             app.check_for_updates(manual=True)
-            await pilot.pause(0.5)
+            await wait_until(pilot, lambda: isinstance(app.screen, PackageFolderScreen)
+                             and app.screen.query("#package-folder"))
             assert isinstance(app.screen, PackageFolderScreen)
             box = app.screen.query_one("#package-folder")
             assert box.value == r"C:\packages\acapilot"
             box.value = r"\\fileserver\tools\acapilot"
             await pilot.press("enter")
-            await pilot.pause(0.6)
+            await wait_until(pilot, lambda: not isinstance(app.screen, PackageFolderScreen)
+                             and any("Newest in" in n.message for n in app._notifications))
             assert not isinstance(app.screen, PackageFolderScreen)
             assert app.config.update_source == r"\\fileserver\tools\acapilot"
             assert any("Newest in" in n.message for n in app._notifications)
@@ -200,13 +203,14 @@ def test_folder_prompt_rejects_unsafe_values():
             await pilot.pause(0.5)
             results = []
             app.push_screen(PackageFolderScreen(), results.append)
-            await pilot.pause(0.2)
+            await wait_until(pilot, lambda: isinstance(app.screen, PackageFolderScreen)
+                             and app.screen.query("#package-folder"))
             app.screen.query_one("#package-folder").value = "C:\\x; calc"
             await pilot.press("enter")
-            await pilot.pause(0.2)
+            await pilot.pause(0.3)
             assert isinstance(app.screen, PackageFolderScreen) and not results
             await pilot.press("escape")
-            await pilot.pause(0.2)
+            await wait_until(pilot, lambda: results == [None])
             assert results == [None]
     asyncio.run(scenario())
 
