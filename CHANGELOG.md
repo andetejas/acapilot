@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Releases are more resilient:** the release workflow retries a failed test twice (a slow Windows runner no longer blocks a release); `release.yml` can be re-run from the Actions tab for an existing tag.
+
 ## 0.1.12
 
 - Automated release from merged main changes.

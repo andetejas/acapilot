@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-cov", "pytest-xdist>=3.5", "ruff>=0.5", "lxml>=5.0", "pytest-textual-snapshot>=1.0"]
+dev = ["pytest>=8.0", "pytest-cov", "pytest-xdist>=3.5", "ruff>=0.5", "lxml>=5.0", "pytest-textual-snapshot>=1.0", "pytest-rerunfailures>=14.0"]
 
 [project.scripts]
 acapilot = "acapilot.cli:main"
