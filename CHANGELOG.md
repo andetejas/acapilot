@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.12
+
 - **Releases are more resilient:** the release workflow retries a failed test twice (a slow Windows runner no longer blocks a release); `release.yml` can be re-run from the Actions tab for an existing tag.
 
 ## 0.1.12
@@ -310,6 +312,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
