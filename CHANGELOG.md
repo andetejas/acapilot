@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.10
+
 - **Logs work behind a corporate proxy:** if the live log stream is blocked, acapilot reads container and system logs
   from the environment's Log Analytics workspace over its own HTTPS connection (source label "Log Analytics, ~2-5 min
   delay"). Order: live stream, Log Analytics, `az` CLI. New `logs = "la"` / `--logs la` for Log Analytics only.
@@ -280,6 +282,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
