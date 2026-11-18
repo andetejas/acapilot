@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.14
+
 - **Log viewer:** jumping to a search match (`n` / `N`, `t`) now stays on the match even when lines are still arriving on a slow machine.
 
 ## 0.1.13
@@ -334,6 +336,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
