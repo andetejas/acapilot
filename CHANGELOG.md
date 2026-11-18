@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Log viewer:** jumping to a search match (`n` / `N`, `t`) now stays on the match even when lines are still arriving on a slow machine.
+
 ## 0.1.13
 
 - **Log viewer:** `/` searches the log (plain text, or `re:pattern` for a regular expression) and highlights every match;

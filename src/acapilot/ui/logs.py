@@ -621,8 +621,19 @@ class LogScreen(K9sScreen):
     def _goto_line(self, line: int) -> None:
         log = self.query_one("#log", Log)
         self._hold()
-        log.scroll_to(y=max(0, line - log.size.height // 2), animate=False)
+        target = max(0, line - log.size.height // 2)
+        log.scroll_to(y=target, animate=False)
+        # Textual queues its own scroll-to-end when lines are written while following; on a slow machine it can run
+        # after this jump. Pin the position again once the pending refresh work is done.
+        log.call_after_refresh(self._pin_jump, log, target)
         self._was_paused = True
+
+    def _pin_jump(self, log: Log, target: int, rounds: int = 3) -> None:
+        # Textual's scroll_end itself defers once more, so pin a few times: the last one always wins.
+        if self._held and self.is_attached and not self.wrapped:
+            log.scroll_to(y=target, animate=False)
+            if rounds > 1:
+                log.call_after_refresh(self._pin_jump, log, target, rounds - 1)
 
     def _goto_match(self, pos: int | None, matches: list[int]) -> None:
         if pos is None:

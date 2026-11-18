@@ -318,3 +318,33 @@ def test_chips_and_pause_badge_use_only_drawable_characters():
                 assert all(glyphs.drawable(ch) for ch in text), [c for c in text if not glyphs.drawable(c)]
             assert "|| paused" in status(screen) and "[1 ALL" in chips(screen)
     run(scenario)
+
+
+def test_jump_survives_a_late_scroll_to_end():
+    """On a slow runner Textual's own queued scroll-to-end can run after our jump; the jump must still win."""
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen = await open_logs(app, pilot)
+            rows = [(ts, "info", f"request {i} ok") for i, ts in enumerate(stamps(150))]
+            rows[20] = (rows[20][0], "info", "request 20 Timeout talking to billing")
+            await fed(pilot, screen, rows)
+            log = screen.query_one("#log", Log)
+            await type_in_box(pilot, screen, "timeout")
+            await pilot.press("enter")
+            assert await wait_until(pilot, lambda: "match 1/1" in status(screen)), status(screen)
+            real_scroll_to, late = log.scroll_to, []
+
+            def scroll_to_then_late_end(*args, **kwargs):
+                real_scroll_to(*args, **kwargs)
+                if not late:   # once: a scroll-to-end that Textual queued earlier and runs after our jump
+                    late.append(1)
+                    log.call_after_refresh(lambda: log.scroll_end(animate=False))
+            log.scroll_to = scroll_to_then_late_end
+            await pilot.press("n")
+            hit = next(i for i, line in enumerate(log.lines) if "Timeout" in line)
+            assert await wait_until(pilot, lambda: log.scroll_y <= hit <= log.scroll_y + log.size.height), \
+                (hit, log.scroll_y)
+            await pilot.pause(0.3)
+            assert log.scroll_y <= hit <= log.scroll_y + log.size.height, "a later scroll moved the view away"
+    run(scenario)
