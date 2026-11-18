@@ -299,12 +299,18 @@ Read-only environments still block restarts.
 
 | Log key | Action |
 |---|---|
+| `/` | Search: text or `re:pattern`; `&text` shows only matching lines; empty clears |
+| `n` / `N` | Next / previous match (follow pauses) |
+| `1`-`4` | Level chips: ALL / ERR / WARN / INFO (click works too) |
 | `a` | App output + system events / app only / system only |
 | `e` | Errors only |
-| `f` | Pause or resume following |
+| `f`, `End`, `G` | Resume following (scrolling up pauses it and counts new lines) |
+| `J` | Show JSON lines as `ERROR message key=value` |
+| `t` | Jump to a time (HH:MM, IST) |
 | `m` | Insert a marker |
 | `w` | Wrap long lines |
-| `y` / `s` | Copy visible lines / save them to `./acapilot-logs/` |
+| `y` / `s` | Copy visible lines / save them to `./acapilot-logs/` (not masked) |
+| `Y` | Copy visible lines as Markdown for an incident chat (tokens, keys and passwords masked) |
 | `c` | Clear the view |
 | Mouse drag + `Ctrl+C` | Copy a selection |
 | `Esc` | Stop and go back |

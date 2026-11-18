@@ -6,6 +6,20 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Log viewer:** `/` searches the log (plain text, or `re:pattern` for a regular expression) and highlights every match;
+  `n` / `N` jump to the next / previous match and the status line shows "match 3/17"; `&text` keeps only matching
+  lines. A bad regular expression is explained instead of failing.
+- **Level chips:** `[1 ALL] [2 ERR] [3 WARN] [4 INFO]` with live counts, on keys `1`-`4` or by clicking; debug lines are
+  now recognised (counted with INFO). `e` (errors only) stays in sync.
+- **Follow and pause:** scrolling up pauses following by itself and shows "|| paused - 128 new - End to follow";
+  `End`, `G` or `f` resumes.
+- **Readable JSON lines:** `J` shows `{"level":"error","msg":"x","user":1}` as `ERROR x user=1` (copy and save keep the
+  original text).
+- **Jump to a time:** `t` asks for HH:MM (IST) and moves to the nearest line.
+- **Copy for an incident chat:** `Y` copies Markdown (app, environment, revision, replica, source, window, counts,
+  filters, lines) with tokens, keys and passwords masked. Plain `y` and save-to-file stay unmasked.
+- **Footer:** the log screen shows six keys; the rest are in `?` help.
+
 ## 0.1.12
 
 - Automated release from merged main changes.

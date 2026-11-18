@@ -139,13 +139,39 @@ def format_timestamp(value: str) -> str:
 def _level_name(value) -> str:
     if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
         n = int(value)  # pino / bunyan: 50 error, 60 fatal, 40 warn
-        return "error" if n >= 50 else "warn" if n >= 40 else "info"
+        return "error" if n >= 50 else "warn" if n >= 40 else "debug" if n <= 20 else "info"
     v = str(value).lower()
+    if v.startswith(("debug", "dbug", "trace", "trce", "verbose")):
+        return "debug"
     if v.startswith(("err", "fatal", "crit", "panic", "emerg", "alert", "severe", "fail")):
         return "error"
     if v.startswith(("warn", "wrn")):
         return "warn"
     return "info"
+
+
+def humanize_json(line: str) -> str:
+    """'{"level":"error","msg":"x","user":1}' -> 'ERROR x user=1'. Anything that is not a flat-enough JSON object is
+    returned unchanged."""
+    text = line.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return line
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return line
+    if not isinstance(obj, dict) or not obj:
+        return line
+    level = next((str(obj.pop(k)) for k in _JSON_LEVEL_KEYS if k in obj and not isinstance(obj[k], (dict, list))), "")
+    message = next((str(obj.pop(k)) for k in ("msg", "message", "Message", "@m", "@mt", "event", "text") if k in obj
+                    and isinstance(obj[k], (str, int, float))), "")
+    rest = []
+    for key, value in obj.items():
+        shown = json.dumps(value, separators=(",", ":"), ensure_ascii=False) if isinstance(value, (dict, list)) \
+            else str(value)
+        rest.append(f"{key}={shown}" if " " not in shown else f'{key}="{shown}"')
+    parts = [p for p in (level.upper(), message, " ".join(rest)) if p]
+    return " ".join(parts) if parts else line
 
 
 class LogStyler:

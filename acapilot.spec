@@ -63,6 +63,8 @@ a = Analysis(
         "acapilot.ui.logs",
         "acapilot.ui.modals",
         "acapilot.ui.restart",
+        "acapilot.logreport",
+        "acapilot.ui.logsearch",
         "acapilot.ui.columns",
         "acapilot.ui.commands",
         "acapilot.ui.freshness",

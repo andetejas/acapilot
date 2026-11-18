@@ -54,11 +54,17 @@ class HelpScreen(ModalScreen):
         ("Describe", (("1-7", "overview, service, containers, env, secrets, scale, json"),
                       ("s", "show / hide secret values"), ("y", "copy selected value"),
                       ("r", "refresh"), ("esc", "back"))),
-        ("Logs", (("drag + ctrl+c", "select and copy lines"), ("y", "copy all visible lines"),
+        ("Logs", (("drag + ctrl+c", "select and copy lines"), ("y", "copy all visible lines (not masked)"),
+                  ("Y", "copy as markdown for a chat, secrets masked"),
                   ("s", "save to file"), ("m", "insert a stream marker"),
+                  ("/", "search: text or re:regex; &text keeps only matching lines; esc closes the box"),
+                  ("n / N", "next / previous match"),
+                  ("1 2 3 4", "ALL / ERR / WARN / INFO (or click the chips)"),
                   ("a", "app output + system events / app only / system only"), ("e", "errors only"),
+                  ("t", "jump to a time, HH:MM in IST"), ("J", "show JSON lines as readable text"),
                   ("w", "wrap long lines"),
-                  ("f", "follow on/off"), ("c", "clear"), ("esc", "back"))),
+                  ("f", "pause / follow"), ("End / G", "jump to the end and follow"),
+                  ("c", "clear"), ("esc", "back"))),
     )
 
     def __init__(self, section: str = "") -> None:

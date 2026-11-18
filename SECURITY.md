@@ -47,7 +47,8 @@ also restricts the inventory cache to its owner on Linux and macOS.
 ## Masking and its limits
 
 Secret values are masked in crash logs, `acapilot doctor` output, the **Why is it failing?** screen and its copied
-report (`y`), and the environment comparison.
+report (`y`), and the environment comparison; in the log screen only `Y` (markdown for a chat) is masked, while `y` and `s`
+copy and save your application's lines as they are.
 One shared rule set (`src/acapilot/masking.py`) decides what looks secret:
 
 - names such as `PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`, `ACCESS_KEY`, `CONNECTION_STRING`, `SAS`, `CREDENTIAL`;
