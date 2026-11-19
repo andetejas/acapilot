@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.16
+
 - **Start and stop a container app:** `T` on the app list or app details stops a running app or starts a stopped one
   (also `:start <app>` and `:stop <app>`). A confirmation names the app, the environment and what happens; the row shows
   "stopping..." / "starting..." until Azure confirms, or reports a timeout after 3 minutes. Needs the Contributor
@@ -355,6 +357,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
