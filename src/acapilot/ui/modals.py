@@ -71,6 +71,7 @@ class HelpScreen(ModalScreen):
                   ("w", "wrap long lines"),
                   ("f", "pause / follow"), ("End / G", "jump to the end and follow"),
                   ("c", "clear"), ("esc", "back"))),
+        ("General", (("z", "zoom: hide header and preview for more rows (z or esc restores)"),)),
     )
 
     def __init__(self, section: str = "") -> None:

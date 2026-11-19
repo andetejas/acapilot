@@ -56,8 +56,9 @@ def rebuild_styles() -> None:
     from . import branding as b
     SOURCE_STYLE.clear()
     SOURCE_STYLE.update({"app": f"bold black on {b.C_APP}", "system": f"bold white on {b.C_SYSTEM}"})
+    err = f"bold white on {b.C_ALERT}" if b.ACTIVE_PRESET != "mono" else "bold underline"
     KIND_STYLE.clear()
-    KIND_STYLE.update({"OUT": f"bold black on {b.C_OK}", "ERR": f"bold white on {b.C_ALERT}",
+    KIND_STYLE.update({"OUT": f"bold black on {b.C_OK}", "ERR": err,
                        "STS": f"bold black on {b.C_ACTION}"})
 
 

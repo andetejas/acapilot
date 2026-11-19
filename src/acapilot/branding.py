@@ -72,15 +72,54 @@ THEME_KEYS = {"label": "C_LABEL", "value": "C_VALUE", "key": "C_KEY", "action": 
               "hover": "C_HOVER", "focus": "C_FOCUS", "selection": "C_SELECTION"}
 
 
-def apply_theme(overrides: dict[str, str]) -> None:
-    """Let a config file override any colour (e.g. theme.label = \"#ff0000\").
+DEFAULT_COLOURS = {name: globals()[name] for name in THEME_KEYS.values()}
+ACTIVE_PRESET = "default"
+
+# Whole-theme presets. Each only lists what differs from the default; [theme] overrides are applied on top.
+PRESETS: dict[str, dict[str, str]] = {
+    "default": {},
+    # Bright colours on black; every text/background pair is at least 4.5:1 (tests/test_theme.py checks this).
+    "high-contrast": {
+        "label": "#ffb000", "value": "#ffffff", "key": "#5cc8ff", "action": "#ffffff", "scope": "#ff90ff",
+        "alert": "#ff4d4d", "ok": "#4dff4d", "border": "#5cc8ff", "warn": "#ffff4d", "deploying": "#d0b0ff",
+        "stopped": "#ffa060", "muted": "#c8c8c8", "app": "#40ffe0", "system": "#6a2cd8",
+        "background": "#000000", "surface": "#000000", "panel": "#1c1c1c", "hover": "#222222",
+        "focus": "#202020", "selection": "#0000b0"},
+    # White and grey only (also chosen by NO_COLOR). Status keeps its symbol; emphasis is bold or reverse.
+    "mono": {
+        "label": "#ffffff", "value": "#ffffff", "key": "#ffffff", "action": "#d0d0d0", "scope": "#ffffff",
+        "alert": "#ffffff", "ok": "#ffffff", "border": "#d0d0d0", "warn": "#ffffff", "deploying": "#d0d0d0",
+        "stopped": "#d0d0d0", "muted": "#9a9a9a", "app": "#ffffff", "system": "#5a5a5a",
+        "background": "#000000", "surface": "#000000", "panel": "#262626", "hover": "#1c1c1c",
+        "focus": "#303030", "selection": "#4a4a4a"},
+}
+
+
+def resolve_preset(preset: str | None = None) -> str:
+    """The preset to use: an explicit name wins; otherwise mono when NO_COLOR is set (non-empty); else default."""
+    if preset:
+        if preset not in PRESETS:
+            raise ValueError(f"unknown theme preset {preset!r}; choose one of {', '.join(PRESETS)}")
+        return preset
+    import os
+    return "mono" if os.environ.get("NO_COLOR") else "default"
+
+
+def apply_theme(overrides: dict[str, str] | None = None, preset: str | None = None) -> None:
+    """Apply a preset, then let a config file override any colour (e.g. theme.label = \"#ff0000\").
 
     Must run before the UI modules are imported (cli.py does this): they copy the colours when they load.
     Tables built from colours (status styles, log badges) are rebuilt here in case they were already imported.
     """
+    global ACTIVE_PRESET
+    name = resolve_preset(preset)
+    ACTIVE_PRESET = name
+    values = {THEME_KEYS[k]: v for k, v in PRESETS[name].items()}
     for key, value in (overrides or {}).items():
-        if name := THEME_KEYS.get(key.lower()):
-            globals()[name] = value
+        if attr := THEME_KEYS.get(key.lower()):
+            values[attr] = value
+    for attr, default in DEFAULT_COLOURS.items():
+        globals()[attr] = values.get(attr, default)
     import sys
     for module_name in ("acapilot.constants", "acapilot.logs"):
         module = sys.modules.get(module_name)

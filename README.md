@@ -440,8 +440,6 @@ acapilot [options]
       --glyphs auto|unicode|safe  Characters for charts and borders (safe: Windows console fonts)
       --theme default|high-contrast|mono  Colour preset (NO_COLOR selects mono)
       --fresh                 Do not restore the remembered list view
-      --theme default|high-contrast|mono  Colour preset (NO_COLOR selects mono)
-      --fresh                 Do not restore the remembered list view
       --exec auto|window|inline
       --shell COMMAND         Shell command for container exec
       --update-source SOURCE  Chocolatey source (name, URL or folder) to check for updates

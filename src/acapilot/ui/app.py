@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from rich.text import Text
 from textual import work
 from textual.app import App, SystemCommand
+from textual.binding import Binding
 from textual.theme import Theme
 
 from .. import __version__, glyphs, updates
@@ -71,6 +72,7 @@ class Acapilot(App):
     #hdr-side {{ width: 50; height: 4; }}
     #hdr-logo {{ width: 36; height: 4; }}
     #hints {{ height: 1; padding: 0 1; }}
+    .-zoom #chrome, .-zoom #preview {{ display: none; }}
     #dialog Horizontal {{ height: auto; margin-top: 1; }}
     #frame {{
         height: 1fr; border: round {C_BORDER};
@@ -105,6 +107,18 @@ class Acapilot(App):
     #dialog {{ width: 70; height: auto; padding: 1 2; border: thick {C_LABEL}; background: $surface; }}
     #help {{ width: 88; height: 80%; padding: 1 2; border: round {C_BORDER}; background: $surface; }}
     """
+
+    # Priority, so it wins over each screen's own Esc (back / clear filter), but only while the screen is zoomed.
+    BINDINGS = [Binding("escape", "unzoom", "Unzoom", show=False, priority=True)]
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "unzoom":
+            return isinstance(self.screen, K9sScreen) and self.screen.has_class("-zoom")
+        return super().check_action(action, parameters)
+
+    def action_unzoom(self) -> None:
+        if isinstance(self.screen, K9sScreen):
+            self.screen.action_unzoom()
 
     def __init__(self, az, env: str, subscriptions: list[str], refresh: int, parallel: int,
                  shell: str, mock: bool, exec_mode: str = "auto", config=None) -> None:

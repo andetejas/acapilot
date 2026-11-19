@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "or az")
     p.add_argument("--glyphs", choices=("auto", "unicode", "safe"),
                    help="chart and border characters: safe works in every Windows console font (auto: safe on Windows)")
+    p.add_argument("--theme", choices=tuple(branding.PRESETS),
+                   help="colour preset: default, high-contrast or mono (default: mono when NO_COLOR is set)")
     p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
     p.add_argument("--update-source", help="Chocolatey source (name or URL) of the internal feed to check for updates")
     p.add_argument("--fresh", action="store_true",
@@ -68,6 +70,8 @@ def resolve(args) -> config_mod.Config:
         cfg.logs = args.logs
     if args.glyphs is not None:
         cfg.glyphs = args.glyphs
+    if args.theme is not None:
+        cfg.theme_preset = args.theme
     if args.ca_bundle is not None:
         cfg.ca_bundle = args.ca_bundle
     if args.update_source is not None:
@@ -108,7 +112,7 @@ def main(argv: list[str] | None = None) -> None:
     glyphs.configure(cfg.glyphs)
     if args.doctor:
         sys.exit(_doctor(args, cfg))
-    branding.apply_theme(cfg.theme)
+    branding.apply_theme(cfg.theme, cfg.theme_preset)
 
     if args.mock:
         from .mock import MockAzure

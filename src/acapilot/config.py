@@ -62,6 +62,7 @@ class Config:
     remember_view: bool = True      # restore filters, sort and selection from the last run
     glyphs: str = "auto"
     columns: list[str] = field(default_factory=list)   # app list columns; empty = by terminal width
+    theme_preset: str = ""   # "" = default, or mono when NO_COLOR is set
     theme: dict = field(default_factory=dict)
     pipelines: dict = field(default_factory=dict)   # {service principal GUID or its first 8 characters: name}
     path: str = ""
@@ -76,10 +77,11 @@ class Config:
 KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
               "status_refresh": int, "update_source": str, "remember_view": bool, "glyphs": str, "columns": list,
-              "theme": dict,
+              "theme_preset": str, "theme": dict,
               "pipelines": dict}
 CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
-           "glyphs": ("auto", "unicode", "safe")}
+           "glyphs": ("auto", "unicode", "safe"),
+           "theme_preset": ("default", "high-contrast", "mono")}
 
 
 def _as_list(value) -> list:
@@ -210,6 +212,8 @@ def load(path: str | None = None) -> Config:
     cfg.glyphs = get("glyphs", str, cfg.glyphs)
     cfg.glyphs = cfg.glyphs if cfg.glyphs in CHOICES["glyphs"] else "auto"
     cfg.columns = get("columns", lambda v: [str(x) for x in _as_list(v)], cfg.columns)
+    cfg.theme_preset = get("theme_preset", str, cfg.theme_preset)
+    cfg.theme_preset = cfg.theme_preset if cfg.theme_preset in CHOICES["theme_preset"] else ""
     if not isinstance(data.get("theme", {}), dict):
         data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
@@ -246,6 +250,8 @@ glyphs = "auto"          # auto | unicode | safe
 # App list columns, overriding the automatic choice by terminal width. Keys: status env name replicas image
 # deployed deployer detail (status, name, replicas and detail always stay).
 # columns = ["status", "env", "name", "replicas", "detail"]
+# Colour preset, applied before [theme]. With NO_COLOR set and no preset here, mono is used.
+# theme_preset = "default"   # default | high-contrast | mono
 
 [theme]
 # Any colour can be changed. Keys: label value key action scope alert ok border warn deploying stopped muted

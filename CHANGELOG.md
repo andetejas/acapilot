@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Themes and focus mode are really in now:** `--theme` / `theme_preset` (default, high-contrast, mono), `NO_COLOR`
+  selecting mono, and `z` focus mode were announced in 0.1.11 but their code was left out of that merge. They are
+  restored here, with their tests.
+
 ## 0.1.16
 
 - **Start and stop a container app:** `T` on the app list or app details stops a running app or starts a stopped one

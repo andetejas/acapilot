@@ -19,9 +19,10 @@ SEVERITY = {"FAILED": 0, "UNKNOWN": 1, "STOPPED": 2, "REV-FAIL": 3, "UNHEALTHY":
 def status_styles() -> dict[str, str]:
     """Status colours from branding, so [theme] can change them (defaults unchanged)."""
     from . import branding as b
+    loud = "reverse " if b.ACTIVE_PRESET == "mono" else ""   # without colour, problems are shown reversed
     return {"UP": f"bold {b.C_OK}", "IDLE": b.C_KEY, "DEPLOYING": f"bold {b.C_DEPLOYING}",
-            "REV-FAIL": f"bold {b.C_LABEL}", "UNHEALTHY": f"bold {b.C_WARN}", "STOPPED": b.C_STOPPED,
-            "FAILED": f"bold {b.C_ALERT}", "UNKNOWN": b.C_MUTED, PENDING: "dim"}
+            "REV-FAIL": f"{loud}bold {b.C_LABEL}", "UNHEALTHY": f"{loud}bold {b.C_WARN}", "STOPPED": b.C_STOPPED,
+            "FAILED": f"{loud}bold {b.C_ALERT}", "UNKNOWN": b.C_MUTED, PENDING: "dim"}
 
 
 STYLE = status_styles()

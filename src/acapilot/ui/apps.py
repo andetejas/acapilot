@@ -643,7 +643,7 @@ class AppsScreen(K9sScreen):
             box = self.query_one("#preview", Static)
         except Exception:
             return
-        box.display = self.show_preview
+        box.display = self.show_preview and not self.has_class("-zoom")
         app = self.by_id.get(self._selected_id() or "")
         waiting = self._first_load_text()
         if waiting:

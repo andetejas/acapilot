@@ -261,7 +261,7 @@ class K9sScreen(Screen):
     HINTS: tuple[tuple[str, str], ...] = ()
     HELP_SECTION = ""   # title of this screen's section in HelpScreen.SECTIONS
     CRUMBS: list[str] = []
-    BINDINGS = [Binding("question_mark", "help", "Help", show=False)]
+    BINDINGS = [Binding("question_mark", "help", "Help", show=False), Binding("z", "zoom", "Zoom", show=False)]
     closed = False   # True once the user left (Esc) or the screen was removed: late worker results are ignored
 
     def action_back(self) -> None:
@@ -292,6 +292,20 @@ class K9sScreen(Screen):
         if not self.closed:
             return callback(*args, **kwargs)
         return None
+
+    def action_zoom(self) -> None:
+        """Focus mode: hide the header block and the preview so the body gets more rows."""
+        self.set_class(not self.has_class("-zoom"), "-zoom")
+        self.refresh_zoom()
+
+    def action_unzoom(self) -> None:
+        self.remove_class("-zoom")
+        self.refresh_zoom()
+
+    def refresh_zoom(self) -> None:
+        update = getattr(self, "_update_preview", None)   # the apps list shows or hides its preview itself
+        if update:
+            update()
 
     def chrome(self) -> ComposeResult:
         with Horizontal(id="chrome"):
