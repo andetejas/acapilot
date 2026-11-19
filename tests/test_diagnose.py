@@ -3,6 +3,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+from test_ui import wait_until
 from textual.widgets import DataTable
 
 from acapilot import azure as azure_mod
@@ -164,26 +165,31 @@ def test_w_opens_the_diagnosis_and_l_opens_the_culprits_logs():
     async def scenario():
         app = Acapilot(MockAzure(), "dev", [], 30, 8, "sh", True, "auto", config=Config())
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            def unhealthy_row():
+                table = app.screen.query_one("#apps", DataTable)
+                return next((i for i in range(table.row_count)
+                             if str(table.get_row_at(i)[0]).endswith("UNHEALTHY")), None)
+            assert await wait_until(pilot, lambda: unhealthy_row() is not None), "apps never loaded"
             table = app.screen.query_one("#apps", DataTable)
             row = next(i for i in range(table.row_count) if str(table.get_row_at(i)[0]).endswith("UNHEALTHY"))
             table.move_cursor(row=row)
             await pilot.press("w")
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen) and app.screen.findings), \
+                "diagnosis never finished"
             screen = app.screen
             assert isinstance(screen, DiagnoseScreen)
             assert screen.findings and screen.findings[0].severity == CRITICAL
             assert any(f.category == "memory" for f in screen.findings)
             await pilot.press("y")
-            await pilot.pause(0.2)
+            assert await wait_until(pilot, lambda: any("diagnosis report" in n.message for n in app._notifications))
             assert any("diagnosis report" in n.message for n in app._notifications)
             await pilot.press("l")
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, LogScreen))
             assert isinstance(app.screen, LogScreen)
             await pilot.press("escape")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen))
             await pilot.press("escape")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
             assert type(app.screen).__name__ == "AppsScreen"
     asyncio.run(scenario())
 

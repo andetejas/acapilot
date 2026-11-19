@@ -1,6 +1,7 @@
 """Environment comparison: pairing, snapshots, masking and the compare screen."""
 import asyncio
 
+from test_ui import wait_until
 from textual.widgets import DataTable, OptionList
 
 from acapilot import compare
@@ -95,29 +96,37 @@ def test_c_compares_the_selected_app_with_another_environment():
     async def scenario():
         app = Acapilot(MockAzure(), "", [], 30, 8, "sh", True, "auto", config=Config())
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            def billing_dev():
+                return next((a for a in app.screen._visible()
+                             if a.name == "billing-api" and a.env.endswith("dev")), None)
+            assert await wait_until(pilot, lambda: billing_dev() is not None), "apps never loaded"
             screen = app.screen
             table = screen.query_one("#apps", DataTable)
             billing = next(a for a in screen._visible()
                            if a.name == "billing-api" and a.env.endswith("dev"))
             table.move_cursor(row=table.get_row_index(billing.id))
             await pilot.press("c")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: app.screen.query("#pick")), "no app picker"
             picker = app.screen.query_one("#pick", OptionList)      # qa and uat both match: ask which
             uat = next(i for i, o in enumerate(picker._options) if o.id and o.id.endswith("billing-api")
                        and "uat" in o.id)
             picker.highlighted = uat
             await pilot.press("enter")
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, CompareScreen) and app.screen.rows), \
+                "compare never loaded"
             assert isinstance(app.screen, CompareScreen)
             shown = [str(app.screen.query_one("#diff", DataTable).get_row_at(i)[1])
                      for i in range(app.screen.query_one("#diff", DataTable).row_count)]
             assert "memory" in shown and "HTTP_TIMEOUT_MS" in shown
             assert "SERVER_PORT" not in shown                       # same on both sides: hidden by default
             await pilot.press("a")
-            await pilot.pause(0.2)
+
+            def all_items():
+                table = app.screen.query_one("#diff", DataTable)
+                return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+            assert await wait_until(pilot, lambda: "SERVER_PORT" in all_items())
             table = app.screen.query_one("#diff", DataTable)
             assert "SERVER_PORT" in [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
             await pilot.press("escape")
-            await pilot.pause(0.2)
+            assert await wait_until(pilot, lambda: not isinstance(app.screen, CompareScreen))
     asyncio.run(scenario())

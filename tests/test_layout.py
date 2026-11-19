@@ -3,12 +3,13 @@ import asyncio
 import struct
 from pathlib import Path
 
+from test_ui import type_into, wait_until
 from textual.widgets import DataTable, Input
 
 from acapilot.azure import AzureError
 from acapilot.branding import LOGO_INNER, LOGO_SUBTITLE, LOGO_TITLE
 from acapilot.config import Config
-from acapilot.constants import APPS_QUERY, APPS_QUERY_BASIC, STYLE, SYMBOL, status_label
+from acapilot.constants import APPS_QUERY, APPS_QUERY_BASIC, PENDING, STYLE, SYMBOL, status_label
 from acapilot.mock import MockAzure
 from acapilot.ui.app import Acapilot
 from acapilot.ui.chrome import render_hints, render_info, render_logo
@@ -26,6 +27,15 @@ def make_app(env="", az=None):
 
 def statuses(table):
     return [str(table.get_row_at(i)[0]).split()[-1] for i in range(table.row_count)]
+
+
+def list_loaded(app, rows=18):
+    """Every row is shown AND every status is read: statuses arrive after the rows (fetch_statuses)."""
+    screen = app.screen
+    table = screen.query_one("#apps", DataTable)
+    return (table.row_count == rows and bool(screen._loaded_at) and not screen._busy_since
+            and screen.pending == 0 and PENDING not in statuses(table)
+            and all(a.status != PENDING for a in screen._status_targets()))
 
 
 def test_header_and_hints_are_compact():
@@ -80,15 +90,15 @@ def test_environment_column_only_when_several_environments():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(180, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: list_loaded(app)), "apps never fully loaded"
             screen, table = app.screen, app.screen.query_one("#apps", DataTable)
             assert "env" in screen._columns and len(table.columns) == 8
             await pilot.press("3")              # one environment
-            await pilot.pause(0.6)
+            assert await wait_until(pilot, lambda: "env" not in screen._columns and table.row_count == 6)
             assert "env" not in screen._columns and len(table.columns) == 7
             assert table.row_count == 6 and statuses(table)
             await pilot.press("0")              # all again
-            await pilot.pause(0.6)
+            assert await wait_until(pilot, lambda: "env" in screen._columns)
             assert "env" in screen._columns
     run(scenario)
 
@@ -97,7 +107,7 @@ def test_filters_search_and_clear():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(180, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: list_loaded(app)), "apps never fully loaded"
             screen, table = app.screen, app.screen.query_one("#apps", DataTable)
             assert screen.query_one("#filter", Input).display, "the search box is always visible"
             screen._filters_chosen({"status": "FAILED", "env_type": "", "region": ""})
@@ -107,20 +117,22 @@ def test_filters_search_and_clear():
             screen._filters_chosen({"status": "", "env_type": "", "region": "westeurope"})
             assert table.row_count == 6
             await pilot.press("F")
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: table.row_count == 18)
             assert table.row_count == 18 and not (screen.status_filter or screen.type_filter or screen.region_filter)
             await pilot.press("p")
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: 0 < table.row_count < 18)
             assert "UP" not in statuses(table) and "DEPLOYING" not in statuses(table)
             await pilot.press("p", "slash")
-            await pilot.press(*"109014")        # search matches the image tag too
-            await pilot.pause(0.8)
+            assert await wait_until(pilot, lambda: screen.query_one("#filter", Input).has_focus)
+            await type_into(pilot, "#filter", "109014")        # search matches the image tag too
+            assert await wait_until(pilot, lambda: screen.query_one("#filter", Input).value == "109014"
+                                    and table.row_count == 1)
             assert table.row_count == 1
             await pilot.press("escape")
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: table.row_count == 18 and table.has_focus)
             assert table.row_count == 18 and table.has_focus
             await pilot.press("f")
-            await pilot.pause(0.4)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, FilterScreen))
             assert isinstance(app.screen, FilterScreen)
             await pilot.press("escape")
     run(scenario)
@@ -130,16 +142,17 @@ def test_preview_shows_the_selected_app_and_why():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(180, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: list_loaded(app)), "apps never fully loaded"
             screen, table = app.screen, app.screen.query_one("#apps", DataTable)
             row = next(i for i, s in enumerate(statuses(table)) if s == "REV-FAIL")
             table.move_cursor(row=row)
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: screen.by_id[screen._selected_id()].name
+                                    in str(screen.query_one("#preview").render()))
             text = str(screen.query_one("#preview").render())
             name = screen.by_id[screen._selected_id()].name
             assert name in text and "Workload profiles" in text and "never became ready" in text
             await pilot.press("v")
-            await pilot.pause(0.2)
+            assert await wait_until(pilot, lambda: not screen.query_one("#preview").display)
             assert not screen.query_one("#preview").display
             await pilot.press("v")
             assert screen.query_one("#preview").display
@@ -160,7 +173,7 @@ def test_list_falls_back_when_azure_rejects_the_environment_join():
         az = NoJoin()
         app = make_app(az=az)
         async with app.run_test(size=(180, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: list_loaded(app)), "apps never fully loaded"
             assert az.queries[:2] == [APPS_QUERY, APPS_QUERY_BASIC]
             assert app.screen.query_one("#apps", DataTable).row_count == 18
     run(scenario)

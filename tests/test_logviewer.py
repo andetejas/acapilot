@@ -2,7 +2,7 @@
 import re
 
 from rich.text import Text
-from test_ui import make_app, run, wait_until
+from test_ui import make_app, run, type_into, wait_until
 from textual.widgets import DataTable, Input, Log, Static
 
 from acapilot import glyphs
@@ -64,11 +64,8 @@ async def type_in_box(pilot, screen, text, mode_key="slash"):
     await pilot.press(mode_key)
     assert await wait_until(pilot, lambda: screen.query_one("#box", Input).display and screen.focused is not None
                             and screen.focused.id == "box")
-    box = screen.query_one("#box", Input)
-    box.value = ""
-    await pilot.press(*[("space" if c == " " else c) for c in text])
-    assert await wait_until(pilot, lambda: box.value == text)
-    return box
+    screen.query_one("#box", Input).value = ""
+    return await type_into(pilot, "#box", text)
 
 
 def test_search_highlights_and_n_steps_through_matches():
@@ -251,7 +248,7 @@ def test_t_jumps_to_a_time_in_ist():
             assert await wait_until(pilot, lambda: any("Type a time" in n.text for n in app.notification_history))
             assert screen.query_one("#box", Input).display
             screen.query_one("#box", Input).value = ""
-            await pilot.press(*"1115")
+            await type_into(pilot, "#box", "1115")
             await pilot.press("enter")
             target = next(i for i, ln in enumerate(log.lines) if "2026-01-01 05:45:00" in ln)
             assert await wait_until(pilot, lambda: abs(log.scroll_y + log.size.height // 2 - target) <= 1), \
@@ -345,6 +342,6 @@ def test_jump_survives_a_late_scroll_to_end():
             hit = next(i for i, line in enumerate(log.lines) if "Timeout" in line)
             assert await wait_until(pilot, lambda: log.scroll_y <= hit <= log.scroll_y + log.size.height), \
                 (hit, log.scroll_y)
-            await pilot.pause(0.3)
+            await pilot.pause(0.3)  # settle: give a late scroll-to-end the chance to move the view away
             assert log.scroll_y <= hit <= log.scroll_y + log.size.height, "a later scroll moved the view away"
     run(scenario)

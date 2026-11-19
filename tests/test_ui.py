@@ -27,24 +27,23 @@ def test_app_list_loads_and_filters():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
             screen = app.screen
             table = screen.query_one("#apps", DataTable)
+            assert await wait_until(pilot, lambda: table.row_count > 0 and all(
+                a.status != PENDING for a in screen.all_apps if a.env == screen.env_choice))
             assert table.row_count > 0
             assert all(a.status != PENDING for a in screen.all_apps if a.env == screen.env_choice)
             # environment jumps
             await pilot.press("0")
-            await pilot.pause(0.5)
-            assert screen.env_choice == ""
+            assert await wait_until(pilot, lambda: screen.env_choice == "")
             await pilot.press("1")
-            await pilot.pause(0.5)
-            assert screen.env_choice == screen.envs[0]
+            assert await wait_until(pilot, lambda: screen.env_choice == screen.envs[0])
             # problems filter never shows healthy apps
             await pilot.press("p")
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: screen.status_filter == "problems")
             assert all(a.status not in ("UP", "IDLE", PENDING) for a in screen._visible())
             await pilot.press("p")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: screen.status_filter == "")
     run(scenario)
 
 
@@ -52,17 +51,22 @@ def test_detail_screen_opens_with_all_revisions():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("enter")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, AppScreen)
+                                    and app.screen.query("#replicas"))
             table = app.screen.query_one("#replicas", DataTable)
             assert table.row_count >= 1  # a loading row appears immediately, never blank
-            await pilot.pause(2.0)
+
+            def loaded(inactive):
+                return any(e.text.endswith(" including inactive") == inactive and " revision(s)" in e.text
+                           for e in app.notification_history)
+            assert await wait_until(pilot, lambda: loaded(True))
             assert isinstance(app.screen, AppScreen)
             assert app.screen.show_all
             assert table.row_count >= 1
             await pilot.press("a")
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: loaded(False))
             assert not app.screen.show_all
     run(scenario)
 
@@ -71,24 +75,25 @@ def test_describe_tabs_and_secret_masking():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("d")
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DescribeScreen) and app.screen.data)
             screen = app.screen
             assert isinstance(screen, DescribeScreen)
             await pilot.press("4")
-            await pilot.pause(0.4)
             envs = screen.query_one("#envs", DataTable)
+            assert await wait_until(pilot, lambda: screen.query_one("#tabs", TabbedContent).active == "env"
+                                    and envs.row_count > 0)
             values = [str(envs.get_row_at(i)[2]) for i in range(envs.row_count)]
             assert any("•" in v for v in values), "secret env vars must start masked"
             await pilot.press("s")
-            await pilot.pause(0.3)
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "ConfirmScreen")
             await pilot.press("y")  # confirm dialog
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: app.screen is screen and screen.secret_values is not None)
             values = [str(envs.get_row_at(i)[2]) for i in range(envs.row_count)]
             assert not any("•" in v for v in values), "values should be visible after confirming"
             await pilot.press("7")
-            await pilot.pause(0.4)
+            assert await wait_until(pilot, lambda: screen.query_one("#tabs", TabbedContent).active == "json")
             assert screen.query_one("#tabs", TabbedContent).active == "json"
     run(scenario)
 
@@ -97,9 +102,10 @@ def test_logs_are_coloured_and_copyable():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("l")
-            await pilot.pause(2.5)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, LogScreen)
+                                    and app.screen.query_one("#log", Log).line_count > 0 and app.screen.n_err > 0)
             screen = app.screen
             assert isinstance(screen, LogScreen)
             assert screen.query_one("#log", Log).line_count > 0
@@ -108,11 +114,9 @@ def test_logs_are_coloured_and_copyable():
             assert theme.variables["screen-selection-foreground"] == "#ffffff"
             assert theme.variables["screen-selection-background"] == "#264f78"
             await pilot.press("y")
-            await pilot.pause(0.3)
-            assert app._clipboard
+            assert await wait_until(pilot, lambda: app._clipboard)
             await pilot.press("e")
-            await pilot.pause(0.3)
-            assert screen.errors_only
+            assert await wait_until(pilot, lambda: screen.errors_only)
     run(scenario)
 
 
@@ -120,13 +124,13 @@ def test_read_only_environment_blocks_writes():
     async def scenario():
         app = make_app(read_only=["*"])
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             assert app.is_read_only("demo-aca-dev")
             assert not app.guard("demo-aca-dev", "restarting")
             await pilot.press("enter")
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, AppScreen))
             await pilot.press("R")  # restart must not open a confirmation dialog
-            await pilot.pause(0.5)
+            await pilot.pause(0.3)  # settle: give a (wrong) confirmation dialog the chance to open
             assert isinstance(app.screen, AppScreen)
     run(scenario)
 
@@ -135,15 +139,16 @@ def test_app_list_restart_is_confirmed_and_tracks_mock_revision():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
             screen = app.screen
+            assert await wait_until(pilot, lambda: screen.query_one("#apps", DataTable).row_count > 0
+                                    and screen._selected() is not None and screen._selected().active
+                                    and screen._selected().status != PENDING)
             target = screen._selected()
             revision = target.primary_revision()
             await pilot.press("R")
-            await pilot.pause(0.2)
-            assert type(app.screen).__name__ == "ConfirmScreen"
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "ConfirmScreen")
             await pilot.press("y")
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: "restart accepted" in target.restart_message, timeout=30)
             assert target.restart_state == "restarting"
             assert app.az.restart_generation[(target.id, revision)] == 1
             assert "restart accepted" in target.restart_message
@@ -154,13 +159,11 @@ def test_help_screen_opens_and_closes():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("question_mark")
-            await pilot.pause(0.4)
-            assert type(app.screen).__name__ == "HelpScreen"
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "HelpScreen")
             await pilot.press("escape")
-            await pilot.pause(0.3)
-            assert type(app.screen).__name__ == "AppsScreen"
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
     run(scenario)
 
 
@@ -168,26 +171,26 @@ def test_context_picker_and_auth_shortcuts_are_visible():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("g")
-            await pilot.pause(1.0)
-            assert type(app.screen).__name__ == "ContextScreen"
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "ContextScreen"
+                                    and len(app.screen.subscriptions) == 2)
             assert len(app.screen.subscriptions) == 2
-            await pilot.click("#subscription-search")
-            await pilot.press(*list("0000"))
-            await pilot.pause(0.2)
-            labels = [str(option[0]) for option in app.screen.query_one("#context-subscription", Select)._options]
+            await type_into(pilot, "#subscription-search", "0000")
+
+            def labels_now():
+                return [str(option[0]) for option in app.screen.query_one("#context-subscription", Select)._options]
+            assert await wait_until(pilot, lambda: any("0000-mock" in label for label in labels_now())
+                                    and not any("0001-mock" in label for label in labels_now()))
+            labels = labels_now()
             assert any("0000-mock" in label for label in labels)
             assert not any("0001-mock" in label for label in labels)
             await pilot.press("escape")
-            await pilot.pause(0.2)
-            assert type(app.screen).__name__ == "AppsScreen"
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
             await pilot.press("L")
-            await pilot.pause(0.2)
-            assert app._notifications
+            assert await wait_until(pilot, lambda: app._notifications)
             await pilot.press("K")
-            await pilot.pause(0.2)
-            assert app._notifications
+            assert await wait_until(pilot, lambda: app._notifications)
     run(scenario)
 
 
@@ -195,16 +198,20 @@ def test_sub_command_opens_keyboard_subscription_picker():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("colon")
-            await pilot.press(*list("sub"))
+            assert await wait_until(pilot, lambda: app.screen.query_one("#filter").has_focus)
+            await type_into(pilot, "#filter", "sub")
             await pilot.press("enter")
-            await pilot.pause(0.8)
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "ContextScreen"
+                                    and len(app.screen.subscriptions) == 2
+                                    and app.screen.query_one("#context-subscription", Select).has_focus)
             assert type(app.screen).__name__ == "ContextScreen"
             select = app.screen.query_one("#context-subscription", Select)
             assert select.has_focus
             await pilot.press("enter", "down", "enter")
-            await pilot.pause(0.4)
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen"
+                                    and app.subscription_filter == ["0000-mock"])
             assert type(app.screen).__name__ == "AppsScreen"
             assert app.subscription_filter == ["0000-mock"]
 
@@ -215,13 +222,14 @@ def test_secret_values_are_blocked_in_read_only_environments():
     async def scenario():
         app = make_app(read_only=["*dev*"])
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("d")
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DescribeScreen) and app.screen.data)
             screen = app.screen
             assert isinstance(screen, DescribeScreen) and "dev" in screen.target.env
             await pilot.press("s")
-            await pilot.pause(0.4)
+            assert await wait_until(pilot, lambda: any("read-only" in n.message for n in app._notifications))
+            await pilot.pause(0.3)  # settle: give a (wrong) confirmation dialog the chance to open
             assert app.screen is screen, "no confirmation dialog may open in a read-only environment"
             assert screen.secret_values is None
             assert any("read-only" in n.message for n in app._notifications)
@@ -258,6 +266,23 @@ async def wait_until(pilot, condition, timeout=15.0, step=0.2):
     return bool(condition())
 
 
+async def type_into(pilot, selector, text, timeout=15.0):
+    """Type into an Input only once it exists and has focus, then wait until it holds the text.
+
+    Pressing keys right after opening a box races on slow runners: the keys reach whatever had focus before."""
+    def box():
+        return pilot.app.screen.query_one(selector)
+    assert await wait_until(pilot, lambda: box().display, timeout), f"{selector} never appeared"
+    widget = box()
+    if not widget.has_focus:
+        widget.focus()
+    assert await wait_until(pilot, lambda: widget.has_focus, timeout), f"{selector} never got focus"
+    expected = widget.value + text
+    await pilot.press(*[("space" if c == " " else c) for c in text])
+    assert await wait_until(pilot, lambda: widget.value == expected, timeout), (widget.value, expected)
+    return widget
+
+
 def test_logs_show_app_and_system_lines_with_badges():
     async def scenario():
         app = make_app()
@@ -278,7 +303,7 @@ def test_logs_show_app_and_system_lines_with_badges():
                 return (any(p.startswith(" App   OUT ") for p in lines)
                         and any(p.startswith(" App   ERR ") for p in lines)
                         and any(p.startswith("System STS ") and "ProbeFailed" in p for p in lines))
-            await wait_until(pilot, lambda: isinstance(app.screen, LogScreen) and complete())
+            assert await wait_until(pilot, lambda: isinstance(app.screen, LogScreen) and complete())
             screen = app.screen
             assert isinstance(screen, LogScreen)
             lines = plains()

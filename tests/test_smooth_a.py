@@ -29,11 +29,11 @@ def test_help_opens_at_the_section_of_the_current_screen():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
             await pilot.press("enter")
-            await wait_until(pilot, lambda: isinstance(app.screen, AppScreen))
+            assert await wait_until(pilot, lambda: isinstance(app.screen, AppScreen))
             await pilot.press("question_mark")
-            await wait_until(pilot, lambda: isinstance(app.screen, HelpScreen))
+            assert await wait_until(pilot, lambda: isinstance(app.screen, HelpScreen))
             assert app.screen.section == "App detail"
             assert "> App detail" in app.screen._body().plain
     run(scenario)
@@ -45,20 +45,20 @@ def test_vim_motions_move_the_table_cursor_but_not_inside_the_search_box():
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
             table = screen.query_one("#apps", DataTable)
-            await wait_until(pilot, lambda: table.row_count > 3)
+            assert await wait_until(pilot, lambda: table.row_count > 3)
             await pilot.press("home")
-            await wait_until(pilot, lambda: table.cursor_row == 0)
+            assert await wait_until(pilot, lambda: table.cursor_row == 0)
             await pilot.press("j", "j")
-            await wait_until(pilot, lambda: table.cursor_row == 2)
+            assert await wait_until(pilot, lambda: table.cursor_row == 2)
             await pilot.press("k")
-            await wait_until(pilot, lambda: table.cursor_row == 1)
+            assert await wait_until(pilot, lambda: table.cursor_row == 1)
             await pilot.press("G")
-            await wait_until(pilot, lambda: table.cursor_row == table.row_count - 1)
+            assert await wait_until(pilot, lambda: table.cursor_row == table.row_count - 1)
             await pilot.press("ctrl+u")
-            await wait_until(pilot, lambda: table.cursor_row < table.row_count - 1)
+            assert await wait_until(pilot, lambda: table.cursor_row < table.row_count - 1)
             await pilot.press("slash", "j", "k")
             box = screen.query_one("#filter", Input)
-            await wait_until(pilot, lambda: box.value == "jk")
+            assert await wait_until(pilot, lambda: box.value == "jk")
     run(scenario)
 
 
@@ -67,13 +67,13 @@ def test_command_line_runs_app_verbs_and_completes_with_tab():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
             screen = app.screen
-            await wait_until(pilot, lambda: screen.query_one("#apps", DataTable).row_count > 0)
+            assert await wait_until(pilot, lambda: screen.query_one("#apps", DataTable).row_count > 0)
             name = sorted(a.name for a in screen.all_apps)[0]
             await pilot.press("colon", *"why ", *name[:3])
             box = screen.query_one("#filter", Input)
-            await wait_until(pilot, lambda: bool(box._suggestion))
+            assert await wait_until(pilot, lambda: bool(box._suggestion))
             await pilot.press("tab")
-            await wait_until(pilot, lambda: box.value.startswith("why ") and len(box.value) > 7)
+            assert await wait_until(pilot, lambda: box.value.startswith("why ") and len(box.value) > 7)
             await pilot.press("enter")
-            await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen))
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen))
     run(scenario)

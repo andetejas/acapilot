@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Reliable test runs on slow machines:** every UI test now waits for the data it checks (list loaded, statuses read,
+  screen open) instead of sleeping for a fixed time, which made the Windows builds on `main` fail. A guard test
+  rejects new fixed waits, `ACAPILOT_MOCK_SLOW=<n>` makes the demo backend n times slower to prove it, and the Windows
+  CI jobs run with it set to 3.
+
 ## 0.1.14
 
 - **Log viewer:** jumping to a search match (`n` / `N`, `t`) now stays on the match even when lines are still arriving on a slow machine.

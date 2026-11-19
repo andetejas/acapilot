@@ -43,3 +43,13 @@ private hostnames, and other organization-specific information before including 
 `tests/test_snapshots.py` compares SVG screenshots of the main screens at 120x36 and 180x46. They run only on Linux with
 Python 3.13 (other systems draw text differently) and set `ACAPILOT_STATIC=1` so animations stop and the clock is fixed.
 After an intended UI change run `pytest tests/test_snapshots.py --snapshot-update` and review the SVG diff in the PR.
+
+## Waiting in UI tests
+
+Never `await pilot.pause(<seconds>)` and then assert: it passes on a fast laptop and fails on a slow Windows runner.
+Wait for the condition instead: `assert await wait_until(pilot, lambda: ...)` (`from test_ui import wait_until`).
+A short pause is allowed only before checking that something did NOT happen; mark it `# settle: <reason>`.
+Type into a box with `await type_into(pilot, "#input-id", "text")`: it waits until the box has focus and holds
+the text (keys pressed right after opening a box can land in another widget on a slow runner).
+`tests/test_no_fixed_waits.py` enforces both rules. To simulate a slow runner locally:
+`ACAPILOT_MOCK_SLOW=12 pytest -n 4 --dist load`.

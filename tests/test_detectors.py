@@ -3,6 +3,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from test_ui import wait_until
 from textual.widgets import DataTable, Static
 
 from acapilot import detectors as dt
@@ -161,15 +162,27 @@ def test_every_status_symbol_is_drawable():
         assert glyphs.drawable(symbol), symbol
 
 
+def apps_ready(app):
+    screen = app.screen
+    return (bool(getattr(screen, "all_apps", None)) and screen._loaded_at and not screen._busy_since
+            and screen.pending == 0)
+
+
+def diagnosed(screen):
+    """Both reads are in: acapilot's findings and Azure's detectors (or why they could not be read)."""
+    return (isinstance(screen, DiagnoseScreen) and bool(screen.findings)
+            and (screen.detectors is not None or bool(screen.detector_error)))
+
+
 def open_diagnose(app, pilot):
     async def go():
-        await pilot.pause(2.0)
+        assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
         screen = app.screen
         table = screen.query_one("#apps", DataTable)
         sick = next(a for a in screen._visible() if app.az.scenario.get(a.id) == "unhealthy")
         table.move_cursor(row=table.get_row_index(sick.id))
         await pilot.press("w")
-        await pilot.pause(2.0)
+        assert await wait_until(pilot, lambda: diagnosed(app.screen)), "diagnosis never finished"
         return app.screen
     return go()
 

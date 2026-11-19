@@ -1,5 +1,6 @@
 import asyncio
 
+from test_ui import wait_until
 from textual.widgets import DataTable, Static
 
 from acapilot import config, insights
@@ -73,9 +74,10 @@ def test_changes_screen_shows_the_mapped_name():
     async def scenario():
         app = _app()
         async with app.run_test(size=(180, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: getattr(app.screen, "_loaded_at", 0)), "apps never loaded"
             await pilot.press("m")
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, InsightsScreen)
+                                    and app.screen._activity_loaded), "activity log never loaded"
             screen = app.screen
             assert isinstance(screen, InsightsScreen)
             table = screen.query_one("#changes", DataTable)
@@ -94,15 +96,17 @@ def test_preview_shows_the_mapped_name_from_activity_log_and_tag():
     async def scenario():
         app = _app(Untagged())
         async with app.run_test(size=(200, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: getattr(app.screen, "_loaded_at", 0)), "apps never loaded"
             screen = app.screen
-            for _ in range(3):
+
+            def fill():
                 screen._fill_deployers()
-                await pilot.pause(0.5)
+                return any(a.deployed_by for a in screen.all_apps)
+            assert await wait_until(pilot, fill), "activity log never filled BY"
             filled = [a for a in screen.all_apps if a.deployed_by]
             assert filled and filled[0].deployed_by == LABEL
             screen._update_preview()
-            await pilot.pause(0.2)
+            assert await wait_until(pilot, lambda: LABEL in str(screen.query_one("#preview", Static).render()))
             assert LABEL in str(screen.query_one("#preview", Static).render())
     asyncio.run(scenario())
 
@@ -117,6 +121,6 @@ def test_tagged_app_with_a_mapped_id_is_translated():
     async def scenario():
         app = _app(Tagged())
         async with app.run_test(size=(180, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: getattr(app.screen, "_loaded_at", 0)), "apps never loaded"
             assert {a.deployed_by for a in app.screen.all_apps} == {LABEL}
     asyncio.run(scenario())

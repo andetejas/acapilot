@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from test_ui import wait_until
 from textual.widgets import DataTable, Static
 
 from acapilot import insights
@@ -117,13 +118,21 @@ def make_app(az=None):
     return Acapilot(az or MockAzure(), "", [], 30, 8, "sh", True, "auto", config=Config())
 
 
+def apps_ready(app):
+    """The apps screen finished a whole refresh: list read, every status read, no worker running."""
+    screen = app.screen
+    return (bool(getattr(screen, "all_apps", None)) and screen._loaded_at and not screen._busy_since
+            and screen.pending == 0)
+
+
 def test_m_opens_metrics_and_changes_and_1_2_3_switch_the_window():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             await pilot.press("m")
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, InsightsScreen)
+                                    and app.screen._activity_loaded and app.screen.series), "metrics never loaded"
             screen = app.screen
             assert isinstance(screen, InsightsScreen)
             charts = str(screen.query_one("#charts", Static).render())
@@ -132,7 +141,7 @@ def test_m_opens_metrics_and_changes_and_1_2_3_switch_the_window():
             rows = [str(table.get_row_at(i)[2]) for i in range(table.row_count)]
             assert rows == ["restarted a revision", "updated", "updated"]
             await pilot.press("3")
-            await pilot.pause(0.8)
+            assert await wait_until(pilot, lambda: screen.window == "24h")
             assert screen.window == "24h" and "24h" in str(screen.query_one("#frame").border_subtitle)
             await pilot.press("escape")
     asyncio.run(scenario())
@@ -142,11 +151,12 @@ def test_the_preview_shows_the_last_hour_after_resting_on_an_app():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(180, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             screen = app.screen
             screen.INSIGHTS_DELAY = 0.1
             await pilot.press("down")
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: "Last hour" in str(screen.query_one("#preview", Static).render())), \
+                "metrics preview never shown"
             preview = str(screen.query_one("#preview", Static).render())
             assert "Last hour" in preview and "CPU" in preview and "<m> more" in preview
     asyncio.run(scenario())
@@ -162,15 +172,19 @@ def test_apps_without_a_deployed_by_tag_get_it_from_the_activity_log():
     async def scenario():
         app = make_app(Untagged())
         async with app.run_test(size=(180, 44)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             screen = app.screen
             for _ in range(3):
                 screen._fill_deployers()
-                await pilot.pause(0.5)
+            assert len(screen._deployer_tried) == 3
+            assert await wait_until(pilot, lambda: all(screen.by_id[i].deployed_by for i in screen._deployer_tried)), \
+                "activity-log reads never finished"
             filled = [a for a in screen.all_apps if a.deployed_by]
             assert filled and all(a.deployed_by_source == "activity log" for a in filled)
             assert filled[0].deployed_by.startswith("pipeline (service principal")
+            loaded_at = screen._loaded_at
             screen.load()                     # a refresh (no tag) keeps what the activity log said
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: screen._loaded_at > loaded_at and apps_ready(app)), \
+                "the refresh never finished"
             assert screen.by_id[filled[0].id].deployed_by == filled[0].deployed_by
     asyncio.run(scenario())

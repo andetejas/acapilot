@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from test_ui import wait_until
 from textual.widgets import DataTable
 
 from acapilot import config as config_mod
@@ -24,6 +25,13 @@ from acapilot.ui.app import Acapilot
 
 def make_app(az=None, **cfg):
     return Acapilot(az or MockAzure(), "", [], 30, 8, "sh", True, "auto", config=Config(**cfg))
+
+
+def apps_ready(app):
+    """The apps screen finished a whole refresh: list read, every status read, no worker running."""
+    screen = app.screen
+    return (bool(getattr(screen, "all_apps", None)) and screen._loaded_at and not screen._busy_since
+            and screen.pending == 0)
 
 
 # ---- crash safety net -----------------------------------------------------------------------------------
@@ -57,9 +65,9 @@ def test_an_error_inside_the_ui_writes_a_crash_log_and_a_short_message(tmp_path,
         app = make_app()
         with pytest.raises(ZeroDivisionError):
             async with app.run_test(size=(140, 40)) as pilot:
-                await pilot.pause(1.0)
+                assert await wait_until(pilot, lambda: app.screen.query("#apps")), "apps screen never shown"
                 app.call_later(lambda: 1 / 0)
-                await pilot.pause(0.5)
+                assert await wait_until(pilot, lambda: app.crash_log is not None)
         return app
     app = asyncio.run(scenario())
     assert app.return_code == 1 and app.crash_log and app.crash_log.exists()
@@ -129,11 +137,12 @@ def test_the_apps_screen_shows_a_sign_in_banner_and_keeps_the_last_data():
         az = Expiring()
         app = make_app(az)
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             rows = app.screen.query_one("#apps", DataTable).row_count
             az.expired = True
             app.screen.load()
-            await pilot.pause(1.0)
+            assert await wait_until(pilot, lambda: app.auth_expired and not app.screen._busy_since
+                                    and "sign-in expired" in str(app.screen.query_one("#statusbar").render()))
             assert app.auth_expired
             assert app.screen.query_one("#apps", DataTable).row_count == rows      # last known data stays
             assert "sign-in expired" in str(app.screen.query_one("#statusbar").render())
@@ -188,7 +197,7 @@ def test_the_apps_screen_names_the_failed_subscription():
     async def scenario():
         app = make_app(OneSubBroken())
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.5)
+            assert await wait_until(pilot, lambda: apps_ready(app) and app.screen.failed_subs), "apps never loaded"
             screen = app.screen
             assert list(screen.failed_subs) == ["0001-mock"]
             assert screen.query_one("#apps", DataTable).row_count > 0
@@ -201,14 +210,16 @@ def test_a_refresh_stuck_for_minutes_is_abandoned_and_started_again():
     async def scenario():
         app = make_app()
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             screen = app.screen
+            loaded_at = screen._loaded_at
             generation = screen._generation
             screen.pending = 5
             screen._busy_since = time.monotonic() - screen.WATCHDOG_SECONDS - 1
             screen._tick()
             assert screen._generation == generation + 1 and screen.pending == 0
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: screen._loaded_at > loaded_at and apps_ready(app)), \
+                "the new refresh never finished"
             assert screen._busy_since == 0.0 and screen.last_loaded      # the new refresh finished
     asyncio.run(scenario())
 

@@ -146,6 +146,7 @@ def test_log_tails_reads_all_replicas_with_one_token_call(monkeypatch):
 def test_w_on_a_failing_app_shows_grouped_errors_from_all_replicas_and_keeps_history():
     import asyncio
 
+    from test_ui import wait_until
     from textual.widgets import DataTable
 
     from acapilot.config import Config
@@ -153,16 +154,25 @@ def test_w_on_a_failing_app_shows_grouped_errors_from_all_replicas_and_keeps_his
     from acapilot.ui.app import Acapilot
     from acapilot.ui.diagnose import DiagnoseScreen
 
+    def apps_ready(app):
+        screen = app.screen
+        return (bool(getattr(screen, "all_apps", None)) and screen._loaded_at and not screen._busy_since
+                and screen.pending == 0)
+
+    def console_finding(screen):
+        return next((f for f in getattr(screen, "findings", []) if f.category == "console"), None)
+
     async def scenario():
         app = Acapilot(MockAzure(), "", [], 30, 8, "sh", True, "auto", config=Config())
         async with app.run_test(size=(160, 40)) as pilot:
-            await pilot.pause(2.0)
+            assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             screen = app.screen
             table = screen.query_one("#apps", DataTable)
             sick = next(a for a in screen._visible() if app.az.scenario.get(a.id) == "unhealthy")
             table.move_cursor(row=table.get_row_index(sick.id))
             await pilot.press("w")
-            await pilot.pause(1.5)
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen)
+                                    and console_finding(app.screen) and app.screen.checked), "diagnosis never finished"
             diag = app.screen
             assert isinstance(diag, DiagnoseScreen)
             console = next(f for f in diag.findings if f.category == "console")
@@ -172,7 +182,9 @@ def test_w_on_a_failing_app_shows_grouped_errors_from_all_replicas_and_keeps_his
             buffer = app.log_buffers[sick.id]
             before = len(buffer.lines())
             diag.poll_logs()                       # same tails again: merged, nothing duplicated
-            await pilot.pause(0.5)
+            assert await wait_until(pilot, lambda: buffer.rounds >= 2
+                                    and "History collected in memory" in console_finding(diag).detail), \
+                "the log poll never finished"
             assert len(buffer.lines()) == before and buffer.rounds == 2
             assert "History collected in memory" in next(f for f in diag.findings if f.category == "console").detail
     asyncio.run(scenario())

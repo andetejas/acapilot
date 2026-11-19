@@ -36,6 +36,10 @@ jobs:
       # Coverage may not drop below 75% (about 85% at 0.1.10). The UI tests mostly wait, so they run in parallel
       # (-n 4 even on 2-core runners): about 1 minute instead of 3-4.
       - run: pytest -n 4 --dist load --cov=acapilot --cov-report=term-missing --cov-fail-under=75
+        env:
+          # Windows runners are the slowest; make the demo backend 3x slower there so a test that relies on timing
+          # instead of waiting for a condition fails in the pull request, not after the merge.
+          ACAPILOT_MOCK_SLOW: ${{ runner.os == 'Windows' && '3' || '1' }}
 
   shellcheck:
     runs-on: ubuntu-latest   # shellcheck is preinstalled on GitHub's Ubuntu runners

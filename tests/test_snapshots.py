@@ -6,11 +6,17 @@ Refresh the baselines with `pytest -m snapshot --snapshot-update` and review the
 import sys
 
 import pytest
+from test_ui import wait_until
+from textual.widgets import DataTable
 
 from acapilot import glyphs
 from acapilot.config import Config
+from acapilot.constants import PENDING
 from acapilot.mock import MockAzure
 from acapilot.ui.app import Acapilot
+from acapilot.ui.describe import DescribeScreen
+from acapilot.ui.diagnose import DiagnoseScreen
+from acapilot.ui.modals import HelpScreen
 
 SNAPSHOT_PYTHON = (3, 13)
 pytest.importorskip("pytest_textual_snapshot")
@@ -38,11 +44,26 @@ def make_app(mode):
     return Acapilot(MockAzure(), "dev", [], 30, 8, "sh", True, "auto", config=Config(remember_view=False))
 
 
+def _list_loaded(app):
+    """Rows and statuses are final: statuses arrive after the rows, so row_count > 0 is not enough."""
+    screen = app.screen
+    table = screen.query_one("#apps", DataTable)
+    targets = screen._status_targets()
+    return (table.row_count == len(targets) > 0 and bool(screen._loaded_at) and not screen._busy_since
+            and screen.pending == 0 and all(a.status != PENDING for a in targets)
+            and all(str(table.get_row_at(i)[0]).split()[-1] != PENDING for i in range(table.row_count)))
+
+
 async def _ready(pilot, app):
-    from test_ui import wait_until
-    from textual.widgets import DataTable
-    assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
-    await pilot.pause(0.5)
+    assert await wait_until(pilot, lambda: _list_loaded(app)), "apps never fully loaded"
+
+
+SCREEN_READY = {  # the screen is open and shows what it read
+    "question_mark": lambda s: isinstance(s, HelpScreen),
+    "w": lambda s: isinstance(s, DiagnoseScreen) and bool(s.checked)
+    and (s.detectors is not None or bool(s.detector_error)),
+    "d": lambda s: isinstance(s, DescribeScreen) and s.data is not None,
+}
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -61,7 +82,7 @@ def test_help(snap_compare, size):
     async def run_before(pilot):
         await _ready(pilot, pilot.app)
         await pilot.press("question_mark")
-        await pilot.pause(0.3)
+        assert await wait_until(pilot, lambda: SCREEN_READY["question_mark"](pilot.app.screen))
     assert snap_compare(make_app(mode), terminal_size=dims, run_before=run_before)
 
 
@@ -73,5 +94,5 @@ def test_why_and_describe(snap_compare, size, key):
     async def run_before(pilot):
         await _ready(pilot, pilot.app)
         await pilot.press(key)
-        await pilot.pause(1.5)
+        assert await wait_until(pilot, lambda: SCREEN_READY[key](pilot.app.screen))
     assert snap_compare(make_app(mode), terminal_size=dims, run_before=run_before)

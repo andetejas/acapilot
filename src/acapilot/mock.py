@@ -2,11 +2,22 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import datetime, timezone
 
 from .util import _p
+
+
+def _sleep(seconds: float) -> None:
+    """Simulated Azure latency. ACAPILOT_MOCK_SLOW=5 makes every call 5x slower: tests run with it to prove they
+    wait for results instead of sleeping for a fixed time (slow Windows CI runners)."""
+    try:
+        factor = float(os.environ.get("ACAPILOT_MOCK_SLOW", "1") or 1)
+    except ValueError:
+        factor = 1.0
+    time.sleep(seconds * max(factor, 0.0))
 
 
 class MockAzure:
@@ -86,7 +97,7 @@ class MockAzure:
         }
 
     def app(self, app_id):
-        time.sleep(0.1)
+        _sleep(0.1)
         row = next(r for r in self.rows if r["id"] == app_id)
         rev = self.revs[app_id][0]
         return {"id": app_id, "name": row["name"], "location": row["location"],
@@ -118,7 +129,7 @@ class MockAzure:
                 }}
 
     def list_secrets(self, app_id):
-        time.sleep(0.1)
+        _sleep(0.1)
         return {"db-password": "example-not-a-secret",
                 "servicebus-connection": "Endpoint=sb://example.invalid/"}
 
@@ -142,7 +153,7 @@ class MockAzure:
 
     def diagnostic_detectors(self, app_id, max_detectors=12):
         """Four demo detectors in the shape of the Microsoft.App diagnostics resource."""
-        time.sleep(0.05)
+        _sleep(0.05)
 
         def doc(ident, name, category, description, status_id, message):
             return {"id": f"{app_id}/detectors/{ident}", "name": ident, "properties": {
@@ -172,11 +183,11 @@ class MockAzure:
         return sorted({row["resourceGroup"] for row in self.rows if row["subscriptionId"] == subscription_id})
 
     def graph(self, query, subscription_ids):
-        time.sleep(0.2)
+        _sleep(0.2)
         return self.rows
 
     def revisions(self, app_id):
-        time.sleep(0.05)
+        _sleep(0.05)
         return self.revs[app_id]
 
     def replicas(self, app_id, revision):
@@ -194,7 +205,7 @@ class MockAzure:
             for k in range(_p(rev, "replicas") or 0)]
 
     def recent_logs(self, app, kind="system", revision="", replica="", container="", tail=100, max_lines=400):
-        time.sleep(0.05)
+        _sleep(0.05)
         scenario = self.scenario.get(app.id, "up")
         stamp = "2026-09-21T08:00:00Z"
 
@@ -228,7 +239,7 @@ class MockAzure:
 
     def log_tails(self, app, targets, tail=300, max_lines=400, workers=4):
         """Tails per container: repeated timeouts on unhealthy apps, so grouping and windows can be tried."""
-        time.sleep(0.05)
+        _sleep(0.05)
         scenario = self.scenario.get(app.id, "up")
         out = {}
         for rev, rep, cname, _endpoint in targets:
@@ -253,7 +264,7 @@ class MockAzure:
         from datetime import timedelta
 
         from .insights import METRICS
-        time.sleep(0.05)
+        _sleep(0.05)
         scenario = self.scenario.get(app_id, "up")
         points = {"1h": 60, "6h": 72, "24h": 96}.get(window, 60)
         step = {"1h": 1, "6h": 5, "24h": 15}.get(window, 1)
@@ -276,7 +287,7 @@ class MockAzure:
 
     def activity(self, app_id, days=89, max_pages=3):
         """A pipeline deployment, a manual restart and a person's config change."""
-        time.sleep(0.05)
+        _sleep(0.05)
         name = app_id.rsplit("/", 1)[1]
 
         def event(op, caller, status, when, correlation, claims=None):
@@ -296,7 +307,7 @@ class MockAzure:
         ]
 
     def restart_revision(self, app_id, revision):
-        time.sleep(0.2)
+        _sleep(0.2)
         key = (app_id, revision)
         self.restart_generation[key] = self.restart_generation.get(key, 0) + 1
 
