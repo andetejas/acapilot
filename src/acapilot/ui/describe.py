@@ -1,6 +1,7 @@
 """Describe an app: overview, ingress, containers, env vars, secrets, scale, JSON."""
 from __future__ import annotations
 
+import copy
 import json
 
 from rich.text import Text
@@ -10,12 +11,13 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.widgets import DataTable, Label, Static, TabbedContent, TabPane, TextArea
 
+from .. import envedit
 from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..constants import STYLE
 from ..models import AppInfo
 from ..util import _p, is_prod, short_image
 from .chrome import K9sScreen
-from .modals import ConfirmScreen
+from .modals import ConfirmScreen, EnvEditScreen
 
 MASK = "••••••••"
 
@@ -53,12 +55,17 @@ def _scale_rule(rule: dict) -> tuple[str, str, str, str]:
 class DescribeScreen(K9sScreen):
     HINTS = (("1-7", "Switch tab"), ("s", "Show/hide secrets"), ("y", "Copy value"),
              ("r", "Refresh"), ("esc", "Back"))
+    ENV_HINTS = (("1-7", "Switch tab"), ("e", "Edit env"), ("s", "Secrets"), ("y", "Copy value"),
+                 ("r", "Refresh"), ("esc", "Back"))
     HELP_SECTION = "Describe"
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("s", "reveal", "Show/hide secrets", priority=True),
         Binding("y", "copy_value", "Copy value", priority=True),
         Binding("r", "reload", "Refresh", priority=True),
+        Binding("e", "env_edit", "Edit env var", show=False, priority=True),
+        Binding("a", "env_add", "Add env var", show=False, priority=True),
+        Binding("ctrl+z", "env_undo", "Undo env change", show=False, priority=True),
         *[Binding(str(i), f"tab('{tab}')", tab.title(), show=False, priority=True)
           for i, tab in enumerate(("overview", "service", "containers", "env", "secrets", "scale", "json"), 1)],
     ]
@@ -70,6 +77,7 @@ class DescribeScreen(K9sScreen):
         self.secret_values: dict[str, str] | None = None
         self.copyable: dict[str, str | None] = {}
         self.containers: list[tuple[str, dict]] = []
+        self.prev_env: tuple[str, list[dict]] | None = None   # (container, env list before the last change)
 
     def compose(self) -> ComposeResult:
         yield from self.chrome()
@@ -150,6 +158,7 @@ class DescribeScreen(K9sScreen):
 
     # ---- filling tabs
     def _fill(self, data: dict) -> None:
+        data = copy.deepcopy(data)   # never share objects with the backend: edits compare against this snapshot
         self.data = data
         props = data.get("properties") or {}
         conf = props.get("configuration") or {}
@@ -358,6 +367,11 @@ class DescribeScreen(K9sScreen):
             rules.add_row(Text("no scale rules (default HTTP scaling)", style="dim"), "", "", "")
 
     # ---- actions
+    @on(TabbedContent.TabActivated, "#tabs")
+    def _tab_changed(self, event: TabbedContent.TabActivated) -> None:
+        self.HINTS = self.ENV_HINTS if event.pane.id == "env" else type(self).HINTS
+        self.refresh_chrome()
+
     def action_tab(self, tab: str) -> None:
         self.query_one("#tabs", TabbedContent).active = tab
         focus = {"env": "#envs", "secrets": "#secs", "containers": "#ctrs", "json": "#raw"}.get(tab)
@@ -438,3 +452,161 @@ class DescribeScreen(K9sScreen):
             return
         label = {"#envs": "env var value", "#secs": "secret value", "#ctrs": "image"}[table_id]
         self.app.copy_text(value, label)
+
+    # ---- editing environment variables (plain values only; every change is reviewed and creates a revision)
+    def _app_containers(self) -> list[dict]:
+        return [c for kind, c in self.containers if kind == "app"]
+
+    def _env_ready(self) -> bool:
+        """Common checks before any env change starts: right tab, loaded data, latest configuration, guard."""
+        if self.query_one("#tabs", TabbedContent).active != "env":
+            self.app.notify("Open the Env vars tab (4) first.", severity="warning")
+            return False
+        if self.data is None:
+            self.app.notify("Still reading the app configuration; try again in a moment.", severity="warning")
+            return False
+        if self.revision:
+            self.app.notify("Environment variables are edited on the app's latest configuration. Open describe "
+                            "from the apps list instead of a single revision.", severity="warning", timeout=8)
+            return False
+        return self.app.guard(self.target.env, "editing environment variables")
+
+    def _selected_env_entry(self) -> tuple[str, dict] | None:
+        table = self.query_one("#envs", DataTable)
+        if not table.row_count:
+            return None
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value or ""
+        parts = key.split("|")
+        if len(parts) != 3 or parts[0] != "env":
+            return None
+        kind, c = self.containers[int(parts[1])]
+        if kind != "app":
+            self.app.notify("Init containers cannot be edited here.", severity="warning")
+            return None
+        return c.get("name", ""), (c.get("env") or [])[int(parts[2])]
+
+    def action_env_edit(self) -> None:
+        if not self._env_ready():
+            return
+        picked = self._selected_env_entry()
+        if picked is None:
+            return
+        container, entry = picked
+        if not envedit.editable(entry):
+            self.app.notify(f"{entry.get('name')} gets its value from a secret ({entry.get('secretRef')}). "
+                            "Edit it in the app's secrets (tab 5), not here.", severity="warning", timeout=8)
+            return
+        screen = EnvEditScreen(container, entry.get("name", ""), entry.get("value", ""), editing=True)
+
+        def answered(result: tuple[str, str] | None) -> None:
+            if result:
+                name, value = result
+                self._review(container, lambda cs: envedit.set_value(cs, container, name, value))
+        self.app.push_screen(screen, answered)
+
+    def action_env_add(self) -> None:
+        if not self._env_ready():
+            return
+        picked = self._selected_env_entry()
+        if picked is None:
+            apps = self._app_containers()
+            if not apps:
+                return
+            container, taken = apps[0].get("name", ""), {e.get("name") for e in apps[0].get("env") or []}
+        else:
+            container = picked[0]
+            taken = {e.get("name") for c in self._app_containers() if c.get("name") == container
+                     for e in c.get("env") or []}
+        screen = EnvEditScreen(container, taken=taken)
+
+        def answered(result: tuple[str, str] | None) -> None:
+            if result:
+                name, value = result
+                self._review(container, lambda cs: envedit.set_value(cs, container, name, value, add=True))
+        self.app.push_screen(screen, answered)
+
+    def action_env_undo(self) -> None:
+        if self.prev_env is None:
+            self.app.notify("Nothing to undo: only the last environment change of this screen can be reverted.",
+                            severity="warning")
+            return
+        if not self.app.guard(self.target.env, "editing environment variables"):
+            return
+        container, previous = self.prev_env
+
+        def build(containers: list[dict]) -> list[dict]:
+            result = copy.deepcopy(containers)
+            envedit.find_container(result, container)["env"] = copy.deepcopy(previous)
+            return result
+        self._review(container, build, revert=True)
+
+    @staticmethod
+    def _short(text: str | None, limit: int = 60) -> str:
+        text = (text or "").replace("\n", " ")
+        return text if len(text) <= limit else text[:limit - 3] + "..."
+
+    def _review(self, container: str, build, revert: bool = False) -> None:
+        """Show the diff for a change built from the current containers and apply it when confirmed."""
+        if not self.app.guard(self.target.env, "editing environment variables"):
+            return
+        containers = self._app_containers()
+        try:
+            old_env = copy.deepcopy(envedit.find_container(containers, container).get("env") or [])
+            new_env = envedit.find_container(build(containers), container).get("env") or []
+        except envedit.EnvEditError as exc:
+            self.app.notify(str(exc), severity="error", timeout=10)
+            return
+        changes = envedit.diff(old_env, new_env)
+        if not changes:
+            self.app.notify("Nothing to change: the value is the same.", severity="warning")
+            return
+        lines = []
+        for ch in changes:
+            old, new = (self._short(envedit.mask_for_display(ch.name, v), 40) for v in (ch.old, ch.new))
+            lines.append({"add": f"+ {ch.name} = {new}", "remove": f"- {ch.name} (was {old})"}.get(
+                ch.kind, f"~ {ch.name}: {old} -> {new}"))
+        warning = f"WARNING: {self.target.env} looks like PRODUCTION.\n\n" if is_prod(self.target.env) else ""
+        message = (f"{'Revert' if revert else 'Review'} environment variables\n\n"
+                   f"App:         {self.target.name}\nEnvironment: {self.target.env}\nContainer:   {container}\n\n"
+                   + "\n".join(lines) + f"\n\n{warning}Azure creates a new revision; the old one keeps running in "
+                   "multiple-revision mode / is replaced in single-revision mode.")
+
+        def answered(ok: bool | None) -> None:
+            if ok:
+                self._apply_env(container, build, old_env, revert)
+        self.app.push_screen(ConfirmScreen(message), answered)
+
+    @work(thread=True, exclusive=True, group="envedit", exit_on_error=False)
+    def _apply_env(self, container: str, build, expected_env: list[dict], revert: bool) -> None:
+        notify = self.app.notify
+        try:
+            fresh = self.app.az.app(self.target.id)   # re-read: never overwrite a change made meanwhile
+            fresh_containers = ((fresh.get("properties") or {}).get("template") or {}).get("containers") or []
+            current = copy.deepcopy(envedit.find_container(fresh_containers, container).get("env") or [])
+            if current != expected_env:
+                self.call_ui(self._changed_meanwhile, fresh, container, build, revert)
+                return
+            new_env = envedit.find_container(build(fresh_containers), container).get("env") or []
+            self.app.az.set_env(self.target.id, container, new_env)
+            data = self.app.az.app(self.target.id)
+        except envedit.EnvEditError as exc:
+            self.call_ui(notify, str(exc), severity="error", timeout=10)
+            return
+        except Exception as exc:
+            text = str(exc)
+            hint = (" You need the Contributor role (or write access) on this app."
+                    if "403" in text or "Authorization" in text or "Forbidden" in text else "")
+            self.call_ui(notify, f"Could not save environment variables: {text}.{hint} Nothing was changed.",
+                         severity="error", timeout=15)
+            return
+        self.call_ui(self._saved, data, container, current, revert)
+
+    def _changed_meanwhile(self, fresh: dict, container: str, build, revert: bool) -> None:
+        self._fill(fresh)
+        self.app.notify("Changed in Azure meanwhile - reloaded", severity="warning", timeout=8)
+        self._review(container, build, revert=revert)
+
+    def _saved(self, data: dict, container: str, previous: list[dict], revert: bool) -> None:
+        self.prev_env = None if revert else (container, previous)
+        self._fill(data)
+        self.app.notify("Saved. New revision is rolling out", timeout=8)

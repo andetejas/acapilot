@@ -18,7 +18,7 @@ Only the newest release receives fixes. Upgrade with `U` in acapilot or `install
   secret or certificate.
 - Access tokens come from `az` (`AzureCliCredential`) and are kept **in memory only** for the running session.
 - Everything you can see or do is decided by **Azure RBAC**. acapilot cannot do more than your account can.
-- Environments whose names match `read_only` (by default `*prd*`, `*prod*`, `*production*`) block restarts, shells
+- Environments whose names match `read_only` (by default `*prd*`, `*prod*`, `*production*`) block restarts, start/stop, environment variable edits, shells
   and secret values. Every write action asks for confirmation first.
 
 ## Network

@@ -217,7 +217,8 @@ acapilot opens on the **Apps** screen. A typical session:
 | `l` | Logs |
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
 | `o` / `u` | Open in the Azure portal / open the app's URL |
-| `:` | Command bar: `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `all` (Tab completes) |
+| `T` | Stop a running app / start a stopped one (confirms first) |
+| `:` | Command bar: `start <app>`, `stop <app>`, `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `all` (Tab completes) |
 | `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` / `Home` | Move down / up, half page, last / first row |
 | `n` | Recent notifications |
 | `z` | Focus mode: hide the header and preview |
@@ -296,6 +297,15 @@ In the app list, `R` restarts the selected app's active revision after confirmat
 the selected revision after confirmation. Both screens show persistent progress and retain the result; acapilot
 confirms success only after it sees the expected number of new ready replicas, with a 3-minute timeout.
 Read-only environments still block restarts.
+
+**Start and stop.** `T` stops a running app (replicas go to zero, the configuration is kept) or starts a stopped one,
+on the app list and in app details; `:start <app>` / `:stop <app>` do the same. It needs the Contributor role on the
+app and is blocked in read-only environments like a restart.
+
+**Environment variables.** In app details, tab 4: `e` edits the selected variable, `a` adds one, `Ctrl+Z` reverts the
+last change. Only plain values can be changed; variables that come from a secret stay in the app's secrets. A review
+screen lists the exact differences first, and Azure then creates a new revision (in single-revision mode it replaces
+the old one). Read-only environments block editing.
 
 | Log key | Action |
 |---|---|

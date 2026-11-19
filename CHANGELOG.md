@@ -6,6 +6,18 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Start and stop a container app:** `T` on the app list or app details stops a running app or starts a stopped one
+  (also `:start <app>` and `:stop <app>`). A confirmation names the app, the environment and what happens; the row shows
+  "stopping..." / "starting..." until Azure confirms, or reports a timeout after 3 minutes. Needs the Contributor
+  role; a 403 says so. Read-only environments (`*prd*`, `*prod*`, `*production*`) block it like a restart.
+- **Edit environment variables:** in app details, tab 4, `e` edits the selected variable and `a` adds one. A review
+  screen shows exactly what changes (secret-looking values stay hidden) and warns on production; Azure then creates a new
+  revision. Variables that come from a secret are never shown or changed here. If the app changed in Azure meanwhile it
+  is re-read and the review opens again. `Ctrl+Z` reverts the last change made on the screen. Read-only environments
+  block editing.
+- **Under the hood:** `start_app`, `stop_app` and `set_env` in the Azure client and the demo backend; a pure
+  `envedit` module validates names and values and builds the change list.
+
 ## 0.1.15
 
 - **Reliable test runs on slow machines:** every UI test now waits for the data it checks (list loaded, statuses read,

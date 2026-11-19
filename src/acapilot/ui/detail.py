@@ -21,7 +21,19 @@ from .describe import DescribeScreen
 from .diagnose import DiagnoseScreen
 from .logs import LogScreen
 from .modals import ConfirmScreen
-from .restart import expire_restart, fail_restart, observe_restart, prepare_restart
+from .restart import (
+    expire_power,
+    expire_restart,
+    fail_power,
+    fail_restart,
+    observe_restart,
+    poll_power,
+    power_action,
+    power_busy,
+    power_prompt,
+    prepare_power,
+    prepare_restart,
+)
 
 
 class AppScreen(K9sScreen):
@@ -37,6 +49,7 @@ class AppScreen(K9sScreen):
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
         Binding("R", "restart", "Restart rev"),
+        Binding("T", "toggle_power", "Start/Stop app", show=False),
         Binding("m", "metrics", "Metrics & changes"),
         Binding("a", "toggle_all", "All revisions"),
         Binding("o", "portal", "Portal"),
@@ -111,7 +124,8 @@ class AppScreen(K9sScreen):
         if a.error:
             t.append(f"{a.error}\n", style=C_ALERT)
         if a.restart_state:
-            color = {"restarting": "yellow", "restarted": "green", "failed": C_ALERT}.get(a.restart_state, "dim")
+            color = {"restarting": "yellow", "stopping": "yellow", "starting": "yellow", "restarted": "green",
+                     "stopped": "green", "started": "green", "failed": C_ALERT}.get(a.restart_state, "dim")
             t.append(f"{a.restart_message}\n", style=color)
         if a.latest and a.ready and a.latest != a.ready:
             t.append("newest revision never became ready — press w to see why, or a then l for its logs\n",
@@ -397,6 +411,59 @@ class AppScreen(K9sScreen):
         self.app.push_screen(
             ConfirmScreen(f"Restart revision {rev}\nin {self.target.env}?\n\nAll its replicas will be recreated."),
             confirmed)
+
+    POWER_POLL = 3.0
+
+    def action_toggle_power(self) -> None:
+        target = self.target
+        action = power_action(target)
+        if not self.app.guard(target.env, "starting" if action == "start" else "stopping"):
+            return
+        if power_busy(target):
+            self.app.notify(f"{target.name} is still {target.restart_state}", severity="warning")
+            return
+
+        def confirmed(ok: bool | None) -> None:
+            if ok:
+                prepare_power(target, action)
+                self._render_info()
+                self._power(action)
+        self.app.push_screen(ConfirmScreen(power_prompt(target, action)), confirmed)
+
+    @work(thread=True, exclusive=True, group="power", exit_on_error=False)
+    def _power(self, action: str) -> None:
+        target = self.target
+        try:
+            (self.app.az.start_app if action == "start" else self.app.az.stop_app)(target.id)
+        except Exception as exc:
+            fail_power(target, action, str(exc))
+            self.call_ui(self._power_failed)
+            return
+        while target.restart_state in ("stopping", "starting"):
+            if expire_power(target):
+                self.call_ui(self._power_failed)
+                return
+            try:
+                done = poll_power(self.app.az, target)
+            except Exception as exc:
+                target.restart_message = f"{target.restart_state}... status check failed: {str(exc)[:80]}"
+                done = False
+            self.call_ui(self._render_info)
+            if done:
+                self.call_ui(self._power_done)
+                return
+            if self.closed:
+                return   # the apps list resumes the watch
+            time.sleep(self.POWER_POLL)
+
+    def _power_failed(self) -> None:
+        self._render_info()
+        self.app.notify(self.target.restart_message, severity="error", timeout=15)
+
+    def _power_done(self) -> None:
+        self._render_info()
+        self.app.notify(f"{self.target.name} {self.target.restart_state}", timeout=8)
+        self.load()
 
     @work(thread=True, exit_on_error=False)
     def _restart(self, rev: str) -> None:

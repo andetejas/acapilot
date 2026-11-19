@@ -431,6 +431,26 @@ class AzureClient:
     def restart_revision(self, app_id: str, revision: str) -> None:
         self._call("POST", f"{ARM}{app_id}/revisions/{revision}/restart?api-version={API}")
 
+    def start_app(self, app_id: str) -> None:
+        """Start a stopped container app (Start-AzContainerApp)."""
+        self._call("POST", f"{ARM}{app_id}/start?api-version={API}")
+
+    def stop_app(self, app_id: str) -> None:
+        """Stop a running container app: replicas go to zero, the configuration is kept (Stop-AzContainerApp)."""
+        self._call("POST", f"{ARM}{app_id}/stop?api-version={API}")
+
+    def set_env(self, app_id: str, container: str, env: list[dict]) -> None:
+        """Replace one container's env list. A merge patch replaces arrays whole, so the full containers array is
+        read, changed and sent back; Azure then creates a new revision."""
+        from .envedit import EnvEditError, find_container
+        containers = ((self.app(app_id).get("properties") or {}).get("template") or {}).get("containers") or []
+        try:
+            find_container(containers, container)["env"] = env
+        except EnvEditError as exc:
+            raise AzureError(str(exc)) from exc
+        self._call("PATCH", f"{ARM}{app_id}?api-version={API}",
+                   json={"properties": {"template": {"containers": containers}}})
+
     def app(self, app_id: str) -> dict:
         return self._call("GET", f"{ARM}{app_id}?api-version={API}").json()
 

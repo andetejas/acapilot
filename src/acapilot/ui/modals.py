@@ -11,6 +11,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, Select, Static
 
+from .. import envedit
 from ..branding import C_ACTION, C_KEY, C_LABEL, C_SCOPE
 
 
@@ -23,13 +24,14 @@ class HelpScreen(ModalScreen):
                        ("m", "metrics (1h/6h/24h) and who changed the app"), ("d", "describe"),
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
+                       ("T", "stop the app (stopped apps: start it); asks first"),
                        ("/", "search by app, environment, status, image or region"),
                        ("ctrl+p", "search apps and app actions"), ("click headers / s", "sort rows"),
                        ("s / S", "cycle sort field / reverse sort order"),
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
-                       (":", "command line (tab completes): logs|why|metrics|describe|compare <app>, env <x>, sub <x>, "
-                              "problems, all, help, quit"),
+                       (":", "command line (tab completes): logs|why|metrics|describe|compare|start|stop <app>, "
+                              "env <x>, sub <x>, problems, all, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
                        ("K", "Azure logout"),
@@ -43,6 +45,7 @@ class HelpScreen(ModalScreen):
         ("App detail", (("enter / l", "logs for the selected replica"), ("w", "why is it failing?"),
                         ("d", "describe this revision"),
                         ("x / X", "shell: new tab / here"), ("R", "restart revision"),
+                        ("T", "stop the whole app (stopped apps: start it)"),
                         ("a", "show inactive revisions too"), ("n", "recent notifications"), ("r", "refresh"),
                         ("esc", "back"))),
         ("Why failing?", (("l", "logs of the container behind the top finding"),
@@ -53,6 +56,9 @@ class HelpScreen(ModalScreen):
                      ("esc", "back"))),
         ("Describe", (("1-7", "overview, service, containers, env, secrets, scale, json"),
                       ("s", "show / hide secret values"), ("y", "copy selected value"),
+                      ("e", "edit the selected plain env var (tab 4; secret references are not editable)"),
+                      ("a", "add an env var to the selected container (tab 4)"),
+                      ("ctrl+z", "revert the last env change of this screen"),
                       ("r", "refresh"), ("esc", "back"))),
         ("Logs", (("drag + ctrl+c", "select and copy lines"), ("y", "copy all visible lines (not masked)"),
                   ("Y", "copy as markdown for a chat, secrets masked"),
@@ -113,6 +119,64 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def action_answer(self, value: bool) -> None:
         self.dismiss(value)
+
+
+class EnvEditScreen(ModalScreen[tuple[str, str] | None]):
+    """Edit or add one plain environment variable. Returns (name, value) or None."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, container: str, name: str = "", value: str = "", editing: bool = False,
+                 taken: set[str] | None = None) -> None:
+        super().__init__()
+        self.container, self.var_name, self.var_value, self.editing = container, name, value, editing
+        self.taken = taken or set()
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(Text(f"{'Edit' if self.editing else 'Add'} environment variable ({self.container})",
+                              style=f"bold {C_LABEL}"))
+            yield Label("Name")
+            yield Input(value=self.var_name, id="env-name", disabled=self.editing)
+            yield Label("Value")
+            yield Input(value=self.var_value, id="env-value")
+            yield Static("", id="env-error")
+            yield Static("", id="env-warning")
+            yield Label(Text("enter next / review   esc cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self.query_one("#env-value" if self.editing else "#env-name", Input).focus()
+        self._warn()
+
+    def _warn(self) -> None:
+        name = self.query_one("#env-name", Input).value.strip()
+        value = self.query_one("#env-value", Input).value
+        text = "This looks like a secret. Prefer a secret reference." if envedit.secret_looking(name, value) else ""
+        self.query_one("#env-warning", Static).update(Text(text, style="yellow"))
+
+    @on(Input.Changed)
+    def _changed(self) -> None:
+        self._warn()
+        self.query_one("#env-error", Static).update("")
+
+    @on(Input.Submitted, "#env-name")
+    def _name_done(self) -> None:
+        self.query_one("#env-value", Input).focus()
+
+    @on(Input.Submitted, "#env-value")
+    def _submit(self) -> None:
+        try:
+            name = envedit.validate_name(self.query_one("#env-name", Input).value)
+            value = envedit.validate_value(self.query_one("#env-value", Input).value)
+            if not self.editing and name in self.taken:
+                raise envedit.EnvEditError(f"{name} already exists; edit it instead.")
+        except envedit.EnvEditError as exc:
+            self.query_one("#env-error", Static).update(Text(str(exc), style="bold red"))
+            return
+        self.dismiss((name, value))
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class ContextScreen(ModalScreen[str | None]):

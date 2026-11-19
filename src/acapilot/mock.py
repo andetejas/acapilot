@@ -107,7 +107,7 @@ class MockAzure:
                 "systemData": {"createdBy": "automation@example.invalid", "createdAt": "2026-01-10T10:00:00Z",
                                "lastModifiedBy": "azure-devops-sp", "lastModifiedAt": "2026-09-15T08:00:00Z"},
                 "properties": {
-                    "provisioningState": row["prov"], "runningStatus": "Running",
+                    "provisioningState": row["prov"], "runningStatus": row["running"],
                     "workloadProfileName": "Consumption", "latestRevisionName": row["latest"],
                     "latestReadyRevisionName": row["ready"], "outboundIpAddresses": ["203.0.113.10", "203.0.113.11"],
                     "configuration": {
@@ -310,6 +310,21 @@ class MockAzure:
         _sleep(0.2)
         key = (app_id, revision)
         self.restart_generation[key] = self.restart_generation.get(key, 0) + 1
+
+    def start_app(self, app_id):
+        time.sleep(0.2)
+        next(r for r in self.rows if r["id"] == app_id)["running"] = "Running"
+
+    def stop_app(self, app_id):
+        time.sleep(0.2)
+        next(r for r in self.rows if r["id"] == app_id)["running"] = "Stopped"
+
+    def set_env(self, app_id, container, env):
+        time.sleep(0.2)
+        for rev in self.revs[app_id]:
+            for c in rev["properties"]["template"]["containers"]:
+                if c["name"] == container:
+                    c["env"] = [dict(e) for e in env]
 
     def system_stream(self, app, tail=50, on_status=None):
         closed = threading.Event()

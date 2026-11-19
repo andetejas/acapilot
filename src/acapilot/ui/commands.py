@@ -17,8 +17,10 @@ ALIASES = {
     "metrics": ("metric", "m"),
     "describe": ("desc", "d"),
     "compare": ("cmp", "c"),
+    "start": (),
+    "stop": (),
 }
-APP_VERBS = ("logs", "why", "metrics", "describe", "compare")
+APP_VERBS = ("logs", "why", "metrics", "describe", "compare", "start", "stop")
 VERBS = tuple(ALIASES)
 _LOOKUP = {alias: verb for verb, aliases in ALIASES.items() for alias in (verb, *aliases)}
 
