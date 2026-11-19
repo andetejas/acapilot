@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.15
+
 - **Reliable test runs on slow machines:** every UI test now waits for the data it checks (list loaded, statuses read,
   screen open) instead of sleeping for a fixed time, which made the Windows builds on `main` fail. A guard test
   rejects new fixed waits, `ACAPILOT_MOCK_SLOW=<n>` makes the demo backend n times slower to prove it, and the Windows
@@ -341,6 +343,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
