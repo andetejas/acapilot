@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.17
+
 - **Themes and focus mode are really in now:** `--theme` / `theme_preset` (default, high-contrast, mono), `NO_COLOR`
   selecting mono, and `z` focus mode were announced in 0.1.11 but their code was left out of that merge. They are
   restored here, with their tests.
@@ -361,6 +363,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
