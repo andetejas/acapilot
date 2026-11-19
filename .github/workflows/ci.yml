@@ -19,6 +19,7 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       # Pull requests: 3 jobs (oldest and newest Python on Ubuntu, one on Windows). Pushes to main, the nightly run
@@ -30,26 +31,37 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: python -m pip install -e ".[dev]"
-      - run: ruff check src tests
+          cache-dependency-path: |
+            pyproject.toml
+            constraints-test.txt
+      # constraints-test.txt pins Textual, Rich and the test tools, so a new release cannot break CI overnight.
+      - run: python -m pip install -e ".[dev]" -c constraints-test.txt
       # Coverage may not drop below 75% (about 85% at 0.1.10). The UI tests mostly wait, so they run in parallel
-      # (-n 4 even on 2-core runners): about 1 minute instead of 3-4.
-      - run: pytest -n 4 --dist load --cov=acapilot --cov-report=term-missing --cov-fail-under=75
+      # (-n 4 even on 2-core runners): about 1 minute instead of 3-4. worksteal rebalances when one worker gets the
+      # slow UI tests; --timeout turns a hung test into a failure with a traceback instead of a 6-hour job.
+      - run: pytest -n 4 --dist worksteal --timeout=180 --cov=acapilot --cov-report=term-missing --cov-fail-under=75
         env:
           # Windows runners are the slowest; make the demo backend 3x slower there so a test that relies on timing
           # instead of waiting for a condition fails in the pull request, not after the merge.
           ACAPILOT_MOCK_SLOW: ${{ runner.os == 'Windows' && '3' || '1' }}
 
   shellcheck:
+    # Lint job: shell scripts and, once for the whole matrix, ruff.
     runs-on: ubuntu-latest   # shellcheck is preinstalled on GitHub's Ubuntu runners
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - run: shellcheck --severity=warning scripts/*.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff -c constraints-test.txt
+      - run: ruff check src tests
 
   powershell:
     # Errors only: the installers use Write-Host on purpose, which PSScriptAnalyzer would warn about.
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: PSScriptAnalyzer
@@ -67,6 +79,7 @@ jobs:
     # so packaging or installer problems show up in the pull request, not after merging.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

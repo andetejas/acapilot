@@ -7,7 +7,9 @@ secrets are masked: they are compared by fingerprint only, so the screen can say
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
+import secrets
 from dataclasses import dataclass
 
 from .masking import looks_secret as _looks_secret
@@ -62,8 +64,13 @@ def counterparts(app, apps: list) -> list:
 
 
 # ---- snapshot -----------------------------------------------------------------------------------------------
+# A fresh random key per process: fingerprints compare equal within one session (DEV vs UAT on the same screen),
+# but a fingerprint copied into a ticket cannot be brute-forced back to a short password without the key.
+_FINGERPRINT_KEY = secrets.token_bytes(32)
+
+
 def _fingerprint(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    return hmac.new(_FINGERPRINT_KEY, value.encode("utf-8"), hashlib.sha256).hexdigest()[:12]
 
 
 looks_secret = _looks_secret  # the shared rule in masking.py; kept here for existing imports

@@ -6,6 +6,27 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Restart, start and stop are tracked by app:** progress no longer gets stuck on "stopping..." after the list
+  refreshes, only one status check runs per app (fewer Azure calls), and `R` / `T` are refused while an operation is
+  still running. Starting an app that scales to zero counts as done once Azure reports it running.
+- **Safer writes:** a change that times out is no longer sent again automatically; acapilot says it may have been
+  applied and re-reads the app. Env edits clear a fixed revision suffix (as `az containerapp update` does) so Azure can
+  create the new revision, refuse a second save while the first is running, and check the whole container list
+  (image, probes, sidecars) for changes made in Azure meanwhile.
+- **Production warnings everywhere:** restart and shell (`x` / `X`) now show the PRODUCTION line too; a shell in
+  production asks first. `:start` / `:stop` do exactly what they say (and tell you when the app is already there).
+- **Logs keep going:** a stream that breaks shows "stream interrupted - reconnecting" and reconnects (up to 5 tries)
+  instead of stopping silently; quiet containers no longer time out. Log Analytics system events keep their level, and
+  Log Analytics throttling is retried.
+- **More secrets masked:** passwords in URLs (`postgres://user:***@host`), GitHub, Slack, AWS and `sk-` tokens and
+  storage SAS signatures. Compare fingerprints use a per-session key.
+- **Small fixes:** `r` refreshes the app list (as help said), `R` is listed in help, opening logs twice quickly no
+  longer stacks screens, in-memory log history is capped, `--write-config` no longer filters to `dev` by default, and an
+  update folder starting with `@` works.
+- **Tests and CI:** tests read the permanent notification history (not toasts that expire), every test runs with an
+  isolated home folder, test dependencies are pinned (`constraints-test.txt`) so a new Textual release cannot break the
+  build, jobs have a 20-minute limit and a per-test timeout, lint runs once, and the slowest waits are interruptible.
+
 ## 0.1.17
 
 - **Themes and focus mode are really in now:** `--theme` / `theme_preset` (default, high-contrast, mono), `NO_COLOR`

@@ -59,7 +59,13 @@ def test_broken_file_is_reported_not_fatal(tmp_path):
 
 def test_write_sample_creates_a_usable_file(tmp_path):
     path = config_mod.write_sample(str(tmp_path / "new.toml"))
-    assert config_mod.load(path).env == "dev"
+    cfg = config_mod.load(path)
+    assert not cfg.note, cfg.note
+    # The first run must not be silently filtered: environment, subscriptions and columns are only examples.
+    assert cfg.env == "" and cfg.subscriptions == [] and cfg.columns == []
+    for key in ("env", "subscriptions", "columns"):
+        assert f"# {key} = " in config_mod.SAMPLE
+    assert cfg.refresh == 30 and cfg.read_only == ["*prd*", "*prod*"]
 
 
 def test_auth_actions_are_mutually_exclusive():

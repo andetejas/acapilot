@@ -24,6 +24,7 @@ class HelpScreen(ModalScreen):
                        ("m", "metrics (1h/6h/24h) and who changed the app"), ("d", "describe"),
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
+                       ("R", "restart the active revision; asks first"),
                        ("T", "stop the app (stopped apps: start it); asks first"),
                        ("/", "search by app, environment, status, image or region"),
                        ("ctrl+p", "search apps and app actions"), ("click headers / s", "sort rows"),

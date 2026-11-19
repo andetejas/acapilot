@@ -46,7 +46,7 @@ async def confirm(app, pilot, screen):
 
 
 def saved(app):
-    return any("Saved. New revision" in n.message for n in app._notifications)
+    return any("Saved. New revision" in n.text for n in app.notification_history)
 
 
 def test_edit_value_shows_in_table_after_save():
@@ -94,7 +94,7 @@ def test_secret_reference_rows_are_never_edited():
             screen, envs = await open_env(app, pilot)
             select(envs, "DB_PASSWORD")
             await pilot.press("e")
-            assert await wait_until(pilot, lambda: any("secret" in n.message for n in app._notifications))
+            assert await wait_until(pilot, lambda: any("secret" in n.text for n in app.notification_history))
             assert app.screen is screen
     run(scenario)
 
@@ -106,7 +106,7 @@ def test_read_only_environment_blocks_env_edits():
             screen, envs = await open_env(app, pilot)
             select(envs, "SERVER_PORT")
             await pilot.press("e")
-            assert await wait_until(pilot, lambda: any("read-only" in n.message for n in app._notifications))
+            assert await wait_until(pilot, lambda: any("read-only" in n.text for n in app.notification_history))
             await pilot.press("a")
             await pilot.pause(0.2)  # settle: the add dialog must NOT open in a read-only environment
             assert app.screen is screen
@@ -168,8 +168,8 @@ def test_concurrent_change_is_detected_and_reviewed_again():
             assert await wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
             az.app = racing_app
             await pilot.press("y")
-            assert await wait_until(pilot, lambda: any("Changed in Azure meanwhile - reloaded" in n.message
-                                                       for n in app._notifications))
+            assert await wait_until(pilot, lambda: any("Changed in Azure meanwhile - reloaded" in n.text
+                                                       for n in app.notification_history))
             assert await wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
             assert not saved(app), "nothing may be applied before the second review"
             await pilot.press("y")

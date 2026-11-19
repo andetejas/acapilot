@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from .azure import AzureError
 from .util import _p
 
 
@@ -96,9 +97,16 @@ class MockAzure:
             "volumes": [{"name": "config", "storageType": "Secret"}],
         }
 
+    def _row(self, app_id):
+        """The app's row; unknown ids fail like Azure does (an AzureError, never a StopIteration)."""
+        row = next((r for r in self.rows if r["id"] == app_id), None)
+        if row is None:
+            raise AzureError(f"404 Not Found: container app {app_id} was not found")
+        return row
+
     def app(self, app_id):
         _sleep(0.1)
-        row = next(r for r in self.rows if r["id"] == app_id)
+        row = self._row(app_id)
         rev = self.revs[app_id][0]
         return {"id": app_id, "name": row["name"], "location": row["location"],
                 "identity": {"type": "UserAssigned", "userAssignedIdentities": {
@@ -312,19 +320,48 @@ class MockAzure:
         self.restart_generation[key] = self.restart_generation.get(key, 0) + 1
 
     def start_app(self, app_id):
-        time.sleep(0.2)
-        next(r for r in self.rows if r["id"] == app_id)["running"] = "Running"
+        _sleep(0.2)
+        self._row(app_id)["running"] = "Running"
 
     def stop_app(self, app_id):
-        time.sleep(0.2)
-        next(r for r in self.rows if r["id"] == app_id)["running"] = "Stopped"
+        _sleep(0.2)
+        self._row(app_id)["running"] = "Stopped"
 
-    def set_env(self, app_id, container, env):
-        time.sleep(0.2)
-        for rev in self.revs[app_id]:
-            for c in rev["properties"]["template"]["containers"]:
-                if c["name"] == container:
-                    c["env"] = [dict(e) for e in env]
+    def set_env(self, app_id, container, env, expected_containers=None):
+        """Like Azure: the change creates a new revision from the current template. In single-revision mode (the
+        only mode the mock has) the new revision takes all traffic and the previous ones are deactivated."""
+        _sleep(0.2)
+        row = self._row(app_id)
+        revs = self.revs[app_id]
+        template = json.loads(json.dumps(_p(revs[0], "template") or {}))
+        if expected_containers is not None and template.get("containers") != expected_containers:
+            raise AzureError("Changed in Azure meanwhile: the containers differ from the ones the change was "
+                             "built from. Nothing was changed.")
+        target = next((c for c in template.get("containers") or [] if c.get("name") == container), None)
+        if target is None:
+            raise AzureError(f"Container '{container}' was not found in this app.")
+        target["env"] = [dict(e) for e in env]
+        replicas = max((_p(r, "replicas") or 0 for r in revs if _p(r, "active")), default=0) or 1
+        for rev in revs:
+            rev["properties"].update(active=False, replicas=0, trafficWeight=0)
+        name = self._next_revision_name(row["latest"], {r["name"] for r in revs})
+        revs.insert(0, {"name": name, "properties": {
+            "template": template, "active": True, "replicas": replicas, "trafficWeight": 100,
+            "createdTime": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+            "healthState": "Healthy", "runningState": "Running"}})
+        row["latest"] = row["ready"] = name
+
+    @staticmethod
+    def _next_revision_name(latest, taken):
+        """name--v7 -> name--v8 (the numeric end of the suffix is bumped until the name is free)."""
+        stem, _, suffix = latest.rpartition("--") if "--" in latest else (latest, "", "")
+        digits = len(suffix) - len(suffix.rstrip("0123456789"))
+        head, number = (suffix[:-digits], int(suffix[-digits:])) if digits else (suffix or "r", 0)
+        while True:
+            number += 1
+            name = f"{stem}--{head}{number}"
+            if name not in taken:
+                return name
 
     def system_stream(self, app, tail=50, on_status=None):
         closed = threading.Event()

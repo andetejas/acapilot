@@ -84,7 +84,7 @@ def test_read_only_environment_is_blocked():
             await pilot.pause(0.3)  # settle: a confirm dialog must NOT open in a read-only environment
             assert app.screen is screen, "no confirm dialog in a read-only environment"
             assert target.restart_state == ""
-            assert any("read-only" in str(n.message) and "stopping" in str(n.message) for n in app._notifications)
+            assert any("read-only" in n.text and "stopping" in n.text for n in app.notification_history)
     run(scenario)
 
 
@@ -128,7 +128,7 @@ def test_stop_error_is_shown_and_row_marked_failed(monkeypatch):
             assert await wait_until(pilot, lambda: target.restart_state == "failed", timeout=30)
             assert "stop failed" in target.restart_message and "Contributor" in target.restart_message
             assert target.status != "STOPPED"
-            assert await wait_until(pilot, lambda: any("Contributor" in str(n.message) for n in app._notifications))
+            assert await wait_until(pilot, lambda: any("Contributor" in n.text for n in app.notification_history))
     run(scenario)
 
 

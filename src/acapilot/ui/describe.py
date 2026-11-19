@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 
 from rich.text import Text
@@ -11,6 +12,7 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.widgets import DataTable, Label, Static, TabbedContent, TabPane, TextArea
 
+from .. import azure as azure_module
 from .. import envedit
 from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..constants import STYLE
@@ -78,6 +80,7 @@ class DescribeScreen(K9sScreen):
         self.copyable: dict[str, str | None] = {}
         self.containers: list[tuple[str, dict]] = []
         self.prev_env: tuple[str, list[dict]] | None = None   # (container, env list before the last change)
+        self._saving = False   # an env change is being written: no second save may start until it is done
 
     def compose(self) -> ComposeResult:
         yield from self.chrome()
@@ -142,6 +145,8 @@ class DescribeScreen(K9sScreen):
 
     def _crumbs(self, note: str = "") -> None:
         t = Text("1-7 switch tab · s show/hide secret values · y copy selected value", style="dim")
+        if self._saving and not note:
+            note = "saving..."
         if note:
             t.append(f"   {note}", style=C_LABEL)
         self.query_one("#crumbs", Static).update(t)
@@ -457,8 +462,19 @@ class DescribeScreen(K9sScreen):
     def _app_containers(self) -> list[dict]:
         return [c for kind, c in self.containers if kind == "app"]
 
+    def _busy_saving(self) -> bool:
+        """True (and says so) while the previous env change is still being written."""
+        if self._saving:
+            self.app.notify("Saving the previous change...", severity="warning")
+        return self._saving
+
+    def _template_containers(self, data: dict | None) -> list[dict]:
+        return copy.deepcopy(((data or {}).get("properties") or {}).get("template") or {}).get("containers") or []
+
     def _env_ready(self) -> bool:
         """Common checks before any env change starts: right tab, loaded data, latest configuration, guard."""
+        if self._busy_saving():
+            return False
         if self.query_one("#tabs", TabbedContent).active != "env":
             self.app.notify("Open the Env vars tab (4) first.", severity="warning")
             return False
@@ -526,6 +542,8 @@ class DescribeScreen(K9sScreen):
         self.app.push_screen(screen, answered)
 
     def action_env_undo(self) -> None:
+        if self._busy_saving():
+            return
         if self.prev_env is None:
             self.app.notify("Nothing to undo: only the last environment change of this screen can be reverted.",
                             severity="warning")
@@ -550,6 +568,7 @@ class DescribeScreen(K9sScreen):
         if not self.app.guard(self.target.env, "editing environment variables"):
             return
         containers = self._app_containers()
+        expected_containers = self._template_containers(self.data)   # what the review is built from, all of it
         try:
             old_env = copy.deepcopy(envedit.find_container(containers, container).get("env") or [])
             new_env = envedit.find_container(build(containers), container).get("env") or []
@@ -572,41 +591,84 @@ class DescribeScreen(K9sScreen):
                    "multiple-revision mode / is replaced in single-revision mode.")
 
         def answered(ok: bool | None) -> None:
-            if ok:
-                self._apply_env(container, build, old_env, revert)
+            if ok and not self._busy_saving():
+                self._saving = True
+                self._crumbs()
+                self._apply_env(container, build, expected_containers, revert)
         self.app.push_screen(ConfirmScreen(message), answered)
 
+    def _write_env(self, container: str, env: list[dict], expected_containers: list[dict]) -> None:
+        """set_env with the backend's own concurrency check when it has one (expected_containers=...)."""
+        set_env = self.app.az.set_env
+        try:
+            inspect.signature(set_env).bind(self.target.id, container, env, expected_containers=expected_containers)
+        except (TypeError, ValueError):   # an older backend without the keyword: the UI-side check still ran
+            set_env(self.target.id, container, env)
+            return
+        set_env(self.target.id, container, env, expected_containers=expected_containers)
+
     @work(thread=True, exclusive=True, group="envedit", exit_on_error=False)
-    def _apply_env(self, container: str, build, expected_env: list[dict], revert: bool) -> None:
+    def _apply_env(self, container: str, build, expected_containers: list[dict], revert: bool) -> None:
         notify = self.app.notify
+        uncertain = getattr(azure_module, "AzureWriteUncertain", None)
         try:
             fresh = self.app.az.app(self.target.id)   # re-read: never overwrite a change made meanwhile
-            fresh_containers = ((fresh.get("properties") or {}).get("template") or {}).get("containers") or []
-            current = copy.deepcopy(envedit.find_container(fresh_containers, container).get("env") or [])
-            if current != expected_env:
-                self.call_ui(self._changed_meanwhile, fresh, container, build, revert)
+            fresh_containers = self._template_containers(fresh)
+            if fresh_containers != expected_containers:   # any container, not only the one being edited
+                self.call_ui(self._end_save, self._changed_meanwhile, fresh, container, build, revert)
                 return
+            current = copy.deepcopy(envedit.find_container(fresh_containers, container).get("env") or [])
             new_env = envedit.find_container(build(fresh_containers), container).get("env") or []
-            self.app.az.set_env(self.target.id, container, new_env)
-            data = self.app.az.app(self.target.id)
+            self._write_env(container, new_env, fresh_containers)
         except envedit.EnvEditError as exc:
-            self.call_ui(notify, str(exc), severity="error", timeout=10)
+            self.call_ui(self._end_save, notify, str(exc), severity="error", timeout=10)
             return
         except Exception as exc:
             text = str(exc)
+            if uncertain is not None and isinstance(exc, uncertain):
+                self.call_ui(self._end_save, self._uncertain)
+                return
+            if "Changed in Azure meanwhile" in text:
+                try:
+                    fresh = self.app.az.app(self.target.id)
+                except Exception:
+                    fresh = None
+                if fresh is not None:
+                    self.call_ui(self._end_save, self._changed_meanwhile, fresh, container, build, revert)
+                    return
             hint = (" You need the Contributor role (or write access) on this app."
                     if "403" in text or "Authorization" in text or "Forbidden" in text else "")
-            self.call_ui(notify, f"Could not save environment variables: {text}.{hint} Nothing was changed.",
+            self.call_ui(self._end_save, notify,
+                         f"Could not save environment variables: {text}.{hint} Nothing was changed.",
                          severity="error", timeout=15)
             return
-        self.call_ui(self._saved, data, container, current, revert)
+        try:
+            data = self.app.az.app(self.target.id)
+        except Exception:
+            data = None   # saved, but the re-read failed: the screen reloads instead
+        self.call_ui(self._end_save, self._saved, data, container, current, revert)
+
+    def _end_save(self, callback, *args, **kwargs) -> None:
+        """Every way out of _apply_env: the next change may start, then the outcome is shown."""
+        self._saving = False
+        self._crumbs()
+        callback(*args, **kwargs)
+
+    def _uncertain(self) -> None:
+        self.prev_env = None   # what Azure holds now is unknown, so there is nothing safe to revert to
+        self.app.notify("The change may have been applied. Re-reading the app...", severity="warning", timeout=10)
+        self._crumbs("refreshing...")
+        self.load()
 
     def _changed_meanwhile(self, fresh: dict, container: str, build, revert: bool) -> None:
         self._fill(fresh)
         self.app.notify("Changed in Azure meanwhile - reloaded", severity="warning", timeout=8)
         self._review(container, build, revert=revert)
 
-    def _saved(self, data: dict, container: str, previous: list[dict], revert: bool) -> None:
+    def _saved(self, data: dict | None, container: str, previous: list[dict], revert: bool) -> None:
         self.prev_env = None if revert else (container, previous)
-        self._fill(data)
+        if data is None:
+            self.load()
+        else:
+            self._fill(data)
         self.app.notify("Saved. New revision is rolling out", timeout=8)

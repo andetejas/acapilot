@@ -181,8 +181,8 @@ def test_w_opens_the_diagnosis_and_l_opens_the_culprits_logs():
             assert screen.findings and screen.findings[0].severity == CRITICAL
             assert any(f.category == "memory" for f in screen.findings)
             await pilot.press("y")
-            assert await wait_until(pilot, lambda: any("diagnosis report" in n.message for n in app._notifications))
-            assert any("diagnosis report" in n.message for n in app._notifications)
+            assert await wait_until(pilot, lambda: any("diagnosis report" in n.text for n in app.notification_history))
+            assert any("diagnosis report" in n.text for n in app.notification_history)
             await pilot.press("l")
             assert await wait_until(pilot, lambda: isinstance(app.screen, LogScreen))
             assert isinstance(app.screen, LogScreen)

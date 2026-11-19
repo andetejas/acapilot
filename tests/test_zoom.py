@@ -19,9 +19,13 @@ def test_zoom_hides_header_and_preview_and_esc_restores():
                                     if hasattr(chrome, "display_size") else screen.has_class("-zoom"))
             assert await wait_until(pilot, lambda: screen.query_one("#apps").size.height >= before + 4)
             assert not chrome.region.height and not preview.region.height and hints.region.height == 1
+            zoomed = screen.query_one("#apps").size.height
             await pilot.press("escape")
             assert await wait_until(pilot, lambda: not screen.has_class("-zoom"))
-            assert await wait_until(pilot, lambda: screen.query_one("#apps").size.height == before)
+            # The header and preview come back and the table gives the rows back. (Comparing with the exact height
+            # measured before zooming raced with the status bar and preview settling after the first load.)
+            assert await wait_until(pilot, lambda: chrome.region.height > 0 and preview.region.height > 0
+                                    and screen.query_one("#apps").size.height <= zoomed - 4)
             await pilot.press("z")
             assert await wait_until(pilot, lambda: screen.has_class("-zoom"))
             await pilot.press("z")

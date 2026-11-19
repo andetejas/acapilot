@@ -224,7 +224,10 @@ def load(path: str | None = None) -> Config:
 
 
 SAMPLE = '''# acapilot configuration — see https://github.com/andetejas/acapilot
-env = "dev"
+# Start filtered to one environment. Left out, every environment is shown (press 0-9 or `env <x>` to filter).
+# env = "dev"
+# Subscriptions to load, by name or ID; empty or left out means every subscription you can see.
+# subscriptions = ["my-subscription", "00000000-0000-0000-0000-000000000000"]
 refresh = 30
 parallel = 4             # concurrent Azure calls (max 32)
 shell = "sh"

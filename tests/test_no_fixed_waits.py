@@ -49,3 +49,19 @@ def test_every_wait_is_asserted():
                  for p in sorted(pathlib.Path(__file__).parent.glob("test_*.py"))
                  for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if UNCHECKED.search(line)]
     assert not offenders, "Write `assert await wait_until(...)`:\n" + "\n".join(offenders)
+
+
+EXPIRING_TOASTS = re.compile(r"\bapp\._notifications\b")
+SLEEP = re.compile(r"\basyncio\.sleep\(")
+
+
+def test_no_expiring_toasts_or_sleeps_in_tests():
+    """`app._notifications` only holds toasts that have not expired yet: on a slow runner the toast can be gone
+    before the assert. Check the permanent `app.notification_history` (entries have `.text`) instead. And
+    `asyncio.sleep(...)` is a fixed wait in disguise: use wait_until."""
+    offenders = [f"{p.name}:{n}: {line.strip()}"
+                 for p in sorted(pathlib.Path(__file__).parent.glob("*.py")) if p.name != pathlib.Path(__file__).name
+                 for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+                 if EXPIRING_TOASTS.search(line) or SLEEP.search(line)]
+    assert not offenders, ("Use app.notification_history instead of the expiring toast list, and wait_until "
+                           "instead of asyncio.sleep:\n" + "\n".join(offenders))

@@ -74,6 +74,20 @@ def test_upgrade_script_waits_for_exit_then_upgrades():
     assert lines.index("choco upgrade acapilot -y --source internal") > 0
 
 
+@pytest.mark.parametrize("source, quoted", [
+    ("@internal", "'@internal'"),                       # bare @x is splatting in PowerShell
+    (r"D:\My Packages", r"'D:\My Packages'"),
+    ("https://feed/x?a=1&b=2#top", "'https://feed/x?a=1&b=2#top'"),
+    ("internal", "internal"),
+])
+def test_upgrade_script_single_quotes_sources_powershell_would_reinterpret(source, quoted):
+    command = f"choco upgrade acapilot -y --version 0.1.2 --source {quoted}"
+    assert command in updates.upgrade_script(source, 1, "0.1.2").splitlines()
+    # the copyable command still works in cmd too: double quotes, and @ no longer goes out bare
+    shown = updates.upgrade_command(source, "0.1.2")
+    assert shown.endswith(f'--source "{source}"' if quoted != source else f"--source {source}")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="upgrade launcher is Windows only")
 def test_launch_upgrade_encodes_the_script(monkeypatch):
     seen = {}
@@ -110,10 +124,10 @@ def test_header_shows_pending_update_and_u_key_is_wired():
             app.update_info = updates.UpdateInfo("0.1.7", "0.1.8", "choco upgrade acapilot -y")
             version = dict((label, value) for label, value, _ in screen.info_rows())["Version"]
             assert "0.1.8" in version and "U" in version
-            before = len(app._notifications)
             await pilot.press("U")
-            assert await wait_until(pilot, lambda: len(app._notifications) > before)
-            assert len(app._notifications) > before  # mock mode explains what would happen
+            # mock mode explains what would happen
+            assert await wait_until(pilot, lambda: any("would check the internal feed" in n.text
+                                                       for n in app.notification_history))
     asyncio.run(scenario())
 
 
@@ -147,8 +161,8 @@ def test_manual_check_says_what_it_found(monkeypatch):
         async with app.run_test(size=(160, 40)) as pilot:
             assert await wait_until(pilot, lambda: getattr(app.screen, "_loaded_at", 0)), "apps never loaded"
             app.check_for_updates(manual=True)
-            assert await wait_until(pilot, lambda: expect in " ".join(n.message for n in app._notifications))
-            messages = " ".join(n.message for n in app._notifications)
+            assert await wait_until(pilot, lambda: expect in " ".join(n.text for n in app.notification_history))
+            messages = " ".join(n.text for n in app.notification_history)
             assert expect in messages, messages
             return app
     asyncio.run(scenario(updates.Lookup(latest="0.0.1"), "Newest in 'C:\\packages': 0.0.1"))
@@ -184,10 +198,10 @@ def test_u_asks_for_the_package_folder_and_saves_it(tmp_path, monkeypatch):
             box.value = r"\\fileserver\tools\acapilot"
             await pilot.press("enter")
             assert await wait_until(pilot, lambda: not isinstance(app.screen, PackageFolderScreen)
-                             and any("Newest in" in n.message for n in app._notifications))
+                             and any("Newest in" in n.text for n in app.notification_history))
             assert not isinstance(app.screen, PackageFolderScreen)
             assert app.config.update_source == r"\\fileserver\tools\acapilot"
-            assert any("Newest in" in n.message for n in app._notifications)
+            assert any("Newest in" in n.text for n in app.notification_history)
     asyncio.run(scenario())
     assert asked == ["", r"\\fileserver\tools\acapilot"]
     saved = config_mod.load(str(config_path))

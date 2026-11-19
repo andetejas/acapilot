@@ -8,6 +8,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
+import requests
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -15,6 +16,7 @@ from textual.binding import Binding
 from textual.containers import Container
 from textual.widgets import Input, Log, RichLog, Static, TextArea
 
+from ..azure import AzureError
 from ..branding import C_ALERT, C_FOCUS, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..logreport import build_markdown
 from ..logs import LEVEL_STYLE, LevelHighlighter, LogStyler, badge, humanize_json, split_badge, style_event
@@ -411,61 +413,133 @@ class LogScreen(K9sScreen):
         self._emit(Text(msg, style="red" if "failed" in msg else "yellow"), source="system")
 
     # ---- streaming
+    # A stream that breaks mid-way (network drop, Log Analytics gave up) is opened again after these pauses.
+    RECONNECT_DELAYS = (2, 5, 10, 30)
+    RECONNECT_TRIES = 5
+    TLS_HELP = ("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
+                "`acapilot fix-certs` (one command; certificate checks stay on).")
+
+    def _stopped(self) -> bool:
+        """The screen was closed, or its stream worker was cancelled."""
+        if self._stop.is_set():
+            return True
+        try:
+            from textual.worker import get_current_worker
+            return get_current_worker().is_cancelled
+        except Exception:
+            return False
+
+    def _adopt(self, close) -> bool:
+        """Remember a stream's close function; False (and closed at once) when the screen is already gone."""
+        self._closers.append(close)
+        if self._stopped():
+            close()
+            return False
+        return True
+
+    def _pump(self, lines, source: str) -> tuple[str, str, int]:
+        """Show the lines of one opened stream until it ends.
+
+        Returns (how, reason, lines read): how is "ended" (the source finished), "stopped" (screen closed),
+        "tls" (certificate failure, not worth reconnecting) or "broken" (failed mid-way, worth reconnecting).
+        """
+        count = 0
+        try:
+            for line in lines:
+                if self._stopped():
+                    return "stopped", "", count
+                count += 1
+                if self._is_tls_failure(line):
+                    self._emit(Text(self.TLS_HELP, style="bold red"), source=source)
+                    return "tls", "TLS certificate verification failed", count
+                if source == "system":
+                    text, level = style_event(line)
+                    self._emit(text, level, "system", "STS")
+                else:
+                    text, level = self.styler.style(line)
+                    self._emit(text, level, "app", self.styler.stream)
+        except (AzureError, requests.RequestException) as exc:
+            if self._stopped():
+                return "stopped", "", count
+            return "broken", str(exc) or type(exc).__name__, count
+        return ("stopped" if self._stopped() else "ended"), "", count
+
+    def _follow(self, open_stream, lines, source: str) -> str:
+        """Pump `lines`; when it breaks, reconnect with backoff. Returns the reason it finally broke ("" if it
+        ended normally or the screen was closed)."""
+        how, reason, _ = self._pump(lines, source)
+        tries = 0
+        while how == "broken" and not self._stopped():
+            if tries >= self.RECONNECT_TRIES:
+                return reason
+            delay = self.RECONNECT_DELAYS[min(tries, len(self.RECONNECT_DELAYS) - 1)]
+            tries += 1
+            self._emit(Text(f"stream interrupted: {reason} - reconnecting in {delay}s", style="yellow"),
+                       source=source)
+            if self._stop.wait(delay) or self._stopped():
+                return ""
+            try:
+                lines, close, label = open_stream()
+            except Exception as exc:
+                reason = str(exc) or type(exc).__name__
+                continue
+            if not self._adopt(close):
+                return ""
+            if source == "system":
+                self.system_source = label
+            else:
+                self.source = label
+            self._emit(Text(f"reconnected via {label}", style="dim"), source=source)
+            how, reason, count = self._pump(lines, source)
+            if count:
+                tries = 0   # it worked for a while: a later break gets the full set of retries again
+        return reason if how == "broken" else ""
+
+    def _open_app_stream(self):
+        return self.app.az.log_stream(self.target, self.revision, self.replica, self.cname, on_status=self._status)
+
+    def _open_system_stream(self):
+        return self.app.az.system_stream(self.target, on_status=self._system_status)
+
     @work(thread=True, exit_on_error=False)
     def stream(self) -> None:
         self._emit(Text("connecting to log stream…", style="dim"))
         try:
-            lines, close, source = self.app.az.log_stream(
-                self.target, self.revision, self.replica, self.cname, on_status=self._status)
+            lines, close, source = self._open_app_stream()
         except Exception as exc:
             self._emit(Text(f"Could not open log stream: {exc}", style="bold red"))
             self._emit(Text("Check the same replica with:  az containerapp logs show -n "
                             f"{self.target.name} -g {self.target.rg} --revision {self.revision} "
                             f"--replica {self.replica} --container {self.cname} --tail 20", style="dim"))
             return
-        self._closers.append(close)
-        if self._stop.is_set():
-            close()
+        if not self._adopt(close):
             return
         self.source = source
         self._emit(Text(f"connected via {source} (esc to go back)", style="dim"))
-        for line in lines:
-            if self._stop.is_set():
-                break
-            if self._is_tls_failure(line):
-                self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                                "`acapilot fix-certs` (one command; certificate checks stay on).",
-                                style="bold red"))
-                break
-            text, level = self.styler.style(line)
-            self._emit(text, level, "app", self.styler.stream)
-        self._emit(Text("stream ended, the replica may have restarted or scaled in", style="yellow"))
+        reason = self._follow(self._open_app_stream, lines, "app")
+        if self._stopped():
+            return
+        if reason:
+            self._emit(Text(f"stream ended: {reason}", style="bold red"))
+        else:
+            self._emit(Text("stream ended, the replica may have restarted or scaled in", style="yellow"))
 
     @work(thread=True, exit_on_error=False)
     def stream_system(self) -> None:
         """Azure's system events for the app (scaling, image pulls, probes, restarts), next to its output."""
         try:
-            lines, close, source = self.app.az.system_stream(self.target, on_status=self._system_status)
+            lines, close, source = self._open_system_stream()
         except Exception as exc:
             self.system_source = "unavailable"
             self._emit(Text(f"System events unavailable: {exc}", style="dim"), source="system")
             return
-        self._closers.append(close)
-        if self._stop.is_set():
-            close()
+        if not self._adopt(close):
             return
         self.system_source = source
         self._emit(Text(f"system events via {source}", style="dim"), source="system")
-        for line in lines:
-            if self._stop.is_set():
-                break
-            if self._is_tls_failure(line):
-                self._emit(Text("TLS certificate verification failed. Run `acapilot doctor`; on Windows, run "
-                                "`acapilot fix-certs` (one command; certificate checks stay on).",
-                                style="bold red"), source="system")
-                break
-            text, level = style_event(line)
-            self._emit(text, level, "system", "STS")
+        reason = self._follow(self._open_system_stream, lines, "system")
+        if reason and not self._stopped():
+            self._emit(Text(f"stream ended: {reason}", style="bold red"), source="system")
 
     @staticmethod
     def _is_tls_failure(line: str) -> bool:

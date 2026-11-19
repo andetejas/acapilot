@@ -21,6 +21,7 @@ ALIASES = {
     "stop": (),
 }
 APP_VERBS = ("logs", "why", "metrics", "describe", "compare", "start", "stop")
+POWER_VERBS = ("start", "stop")   # parse() keeps which one was typed: ':start x' never stops x
 VERBS = tuple(ALIASES)
 _LOOKUP = {alias: verb for verb, aliases in ALIASES.items() for alias in (verb, *aliases)}
 

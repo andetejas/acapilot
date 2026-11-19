@@ -73,15 +73,28 @@ def describe_source(source: str) -> str:
     return f"'{source.strip()}'" if (source or "").strip() else "your configured Chocolatey sources"
 
 
-def _quoted(source: str) -> str:
+# Characters that end or change an unquoted argument: a space splits it, & and # mean something to cmd or
+# PowerShell, and a leading @ is splatting / an array in PowerShell (@feed would expand to nothing).
+_NEEDS_QUOTES = " &#@'\""
+
+
+def _quoted(source: str, powershell: bool = False) -> str:
+    """The source as one argument. PowerShell gets single quotes (fully literal there); the copyable command keeps
+    double quotes, which work in cmd too and are literal in PowerShell here because $ and ` are never allowed."""
     source = source.strip()
-    return f'"{source}"' if any(ch in source for ch in " &#") else source
+    if not any(ch in source for ch in _NEEDS_QUOTES):
+        return source
+    if powershell:
+        return "'" + source.replace("'", "''") + "'"
+    return f'"{source}"'
 
 
-def upgrade_command(source: str = "", version: str = "", allow_downgrade: bool = False) -> str:
+def upgrade_command(source: str = "", version: str = "", allow_downgrade: bool = False,
+                    powershell: bool = False) -> str:
     """The command a person could run by hand, also shown in the confirmation dialog.
 
     With a version, the upgrade is pinned to it, so a retired 0.9.x package left in a feed is never picked.
+    powershell=True quotes the source for the generated PowerShell script (single quotes).
     """
     if not valid_source(source):
         raise ValueError(f"unsupported update source: {source!r}")
@@ -90,7 +103,7 @@ def upgrade_command(source: str = "", version: str = "", allow_downgrade: bool =
     source = (source or "").strip()
     return (f"choco upgrade {PACKAGE} -y" + (f" --version {version.strip()}" if version else "")
             + (" --allow-downgrade" if allow_downgrade and version else "")
-            + (f" --source {_quoted(source)}" if source else ""))
+            + (f" --source {_quoted(source, powershell)}" if source else ""))
 
 
 def _quiet_flags() -> dict:
@@ -189,7 +202,7 @@ def _inside(path: str, folder: str) -> bool:
 
 def upgrade_script(source: str, pid: int, version: str = "", allow_downgrade: bool = False) -> str:
     """PowerShell that waits for acapilot to exit, upgrades, and keeps the window open to show the result."""
-    command = upgrade_command(source, version, allow_downgrade)
+    command = upgrade_command(source, version, allow_downgrade, powershell=True)
     return "\n".join([
         f"Wait-Process -Id {int(pid)} -ErrorAction SilentlyContinue",
         "Write-Host 'Upgrading acapilot...' -ForegroundColor Cyan",

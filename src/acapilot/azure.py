@@ -97,6 +97,13 @@ class CliMissingError(AzureError):
     """The Azure CLI (az) is not installed or not on PATH."""
 
 
+class AzureWriteUncertain(AzureError):
+    """A write (POST/PATCH/PUT/DELETE) may have reached Azure but its answer was lost: it may have been applied."""
+
+
+WRITE_UNCERTAIN = "It may have been applied - re-read before trying again."
+
+
 SIGN_IN_AGAIN = "Your Azure sign-in has expired or is missing. Press L in acapilot (or run 'acapilot --login')."
 _EXPIRED = re.compile(r"az login|AADSTS\d+|refresh token.{0,40}expired|expired.{0,40}token|interaction[_ ]required|"
                       r"ExpiredAuthenticationToken|InvalidAuthenticationToken|not logged in|no subscriptions? found|"
@@ -239,8 +246,9 @@ class AzureClient:
 
     def _retry_after(self, response, attempt: int) -> float:
         """Return a bounded server-directed delay, with jitter to avoid retry herds."""
-        retry_ms = response.headers.get("x-ms-retry-after-ms")
-        raw = response.headers.get("Retry-After") or retry_ms
+        headers = getattr(response, "headers", None) or {}
+        retry_ms = headers.get("x-ms-retry-after-ms")
+        raw = headers.get("Retry-After") or retry_ms
         wait = 0.0
         if raw:
             try:
@@ -301,9 +309,21 @@ class AzureClient:
         if wait:
             time.sleep(min(wait, 60.0))
 
-    def _call(self, method: str, url: str, retries: int = 3, **kw):
-        """Call ARM with bounded concurrency and coordinated throttling backoff."""
-        kw.setdefault("timeout", (8, 20))
+    WRITE_METHODS = ("POST", "PATCH", "PUT", "DELETE")
+    READ_TIMEOUT = (8, 20)
+    WRITE_TIMEOUT = (8, 60)   # a write can take a while before ARM answers; never cut it short and resend it
+
+    def _call(self, method: str, url: str, retries: int = 3, idempotent: bool | None = None, **kw):
+        """Call ARM with bounded concurrency and coordinated throttling backoff.
+
+        Reads (GET, and POSTs that only read such as Resource Graph queries: idempotent=True) are retried on network
+        errors and 5xx. Writes are not: a write whose answer was lost may already have been applied, so it is
+        retried only on 429 and on 503 with Retry-After, where ARM guarantees nothing was changed. Otherwise a write
+        that may have reached Azure raises AzureWriteUncertain.
+        """
+        if idempotent is None:
+            idempotent = method.upper() not in self.WRITE_METHODS
+        kw.setdefault("timeout", self.READ_TIMEOUT if idempotent else self.WRITE_TIMEOUT)
         self._ensure_throttle_state()
         last: Exception | None = None
         for attempt in range(retries + 1):
@@ -317,29 +337,40 @@ class AzureClient:
                     resp = self._http.request(method, url, headers=self._auth(), **kw)
                 except requests.RequestException as exc:
                     log_call(method, url, "network-error", time.time() - started)
+                    if not idempotent:
+                        # A failed connect or TLS handshake never sent the request; anything later might have.
+                        if isinstance(exc, (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError)):
+                            raise AzureError(f"Network error, nothing was sent: {exc}") from exc
+                        raise AzureWriteUncertain(f"Network error during {method}: {exc}. {WRITE_UNCERTAIN}") \
+                            from exc
                     last = AzureError(f"Network error: {exc}")
                 else:
                     log_call(method, url, resp.status_code, time.time() - started,
                              resp.headers.get("x-ms-request-id", ""))
                     self._note_quota(resp)
-                    if resp.status_code == 429:
+                    status = resp.status_code
+                    if status == 429:
                         self.throttled += 1
                         self.last_throttled = time.monotonic()
                         self._request_gate.throttled()   # fewer parallel calls until Azure recovers
-                    if resp.status_code in self.RETRY_CODES and attempt < retries:
-                        if resp.status_code == 429:
+                    retry = status in self.RETRY_CODES if idempotent else (
+                        status == 429 or (status == 503 and bool(resp.headers.get("Retry-After"))))
+                    if retry and attempt < retries:
+                        if status == 429 or not idempotent:
                             delay = self._retry_after(resp, attempt)
                             with self._cooldown_lock:
                                 self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
                         else:
                             delay = min(2 ** attempt, 8) + random.uniform(0.0, 0.25)
-                    elif resp.status_code == 401:
+                    elif status == 401:
                         with self._lock:
                             self._token = None   # the next call asks the Azure CLI for a fresh token
                         text = _error_text(resp)
                         raise AuthExpiredError(SIGN_IN_AGAIN if auth_problem(text) else text)
-                    elif resp.status_code >= 400:
-                        raise (ThrottledError if resp.status_code == 429 else AzureError)(_error_text(resp))
+                    elif status >= 500 and not idempotent and not retry:
+                        raise AzureWriteUncertain(f"{_error_text(resp)}. {WRITE_UNCERTAIN}")
+                    elif status >= 400:
+                        raise (ThrottledError if status == 429 else AzureError)(_error_text(resp))
                     else:
                         self._request_gate.succeeded()
                         return resp
@@ -412,7 +443,7 @@ class AzureClient:
                 seen.add(skip)
                 options["$skipToken"] = skip
             data = self._call(
-                "POST", f"{ARM}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+                "POST", f"{ARM}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01", idempotent=True,
                 json={"subscriptions": subscription_ids, "query": query, "options": options}).json()
             rows.extend(data.get("data", []))
             if len(rows) > self.MAX_ROWS:
@@ -439,23 +470,42 @@ class AzureClient:
         """Stop a running container app: replicas go to zero, the configuration is kept (Stop-AzContainerApp)."""
         self._call("POST", f"{ARM}{app_id}/stop?api-version={API}")
 
-    def set_env(self, app_id: str, container: str, env: list[dict]) -> None:
+    def set_env(self, app_id: str, container: str, env: list[dict],
+                expected_containers: list[dict] | None = None) -> None:
         """Replace one container's env list. A merge patch replaces arrays whole, so the full containers array is
-        read, changed and sent back; Azure then creates a new revision."""
+        read, changed and sent back; Azure then creates a new revision.
+
+        expected_containers: the containers array the user's edit was based on. When the fresh read differs,
+        someone changed the app in Azure meanwhile and nothing is sent (AzureError "Changed in Azure meanwhile").
+        """
+        import copy
+
         from .envedit import EnvEditError, find_container
         containers = ((self.app(app_id).get("properties") or {}).get("template") or {}).get("containers") or []
+        if expected_containers is not None and containers != expected_containers:
+            raise AzureError("Changed in Azure meanwhile: the app's containers were changed after you opened the "
+                             "editor. Reload and make the change again.")
+        containers = copy.deepcopy(containers)
         try:
             find_container(containers, container)["env"] = env
         except EnvEditError as exc:
             raise AzureError(str(exc)) from exc
+        # revisionSuffix: None. The PATCH is a JSON merge patch, so a template without revisionSuffix keeps the one
+        # stored on the app (for example "v2" from a deployment). Revision names must be unique, so the new revision
+        # "<app>--v2" would collide with the existing one and the update fails. null removes the stored suffix and
+        # Azure generates a fresh, unique revision name. This is what `az containerapp update` sends when no
+        # --revision-suffix is given ("Fix bug with revisionSuffix when containers are added"):
+        # https://github.com/Azure/azure-cli-extensions/blob/main/src/containerapp/azext_containerapp/containerapp_decorator.py
+        # An empty string is not used: it breaks the documented suffix rules (must start with a letter), see
+        # https://learn.microsoft.com/azure/container-apps/revisions
         self._call("PATCH", f"{ARM}{app_id}?api-version={API}",
-                   json={"properties": {"template": {"containers": containers}}})
+                   json={"properties": {"template": {"containers": containers, "revisionSuffix": None}}})
 
     def app(self, app_id: str) -> dict:
         return self._call("GET", f"{ARM}{app_id}?api-version={API}").json()
 
     def list_secrets(self, app_id: str) -> dict[str, str]:
-        data = self._call("POST", f"{ARM}{app_id}/listSecrets?api-version={API}").json()
+        data = self._call("POST", f"{ARM}{app_id}/listSecrets?api-version={API}", idempotent=True).json()
         return {x.get("name"): x.get("value") or "" for x in data.get("value", [])}
 
     # ---- log streaming -------------------------------------------------------------
@@ -664,7 +714,8 @@ class AzureClient:
             return hit[1]
         for attempt in (0, 1):
             try:
-                token = _p(self._call("POST", f"{ARM}{app_id}/getAuthToken?api-version={API}").json(), "token")
+                token = _p(self._call("POST", f"{ARM}{app_id}/getAuthToken?api-version={API}",
+                                          idempotent=True).json(), "token")
             except AzureError as exc:
                 if "ErrorGeneratingAuthToken" not in str(exc) and not str(exc).startswith("409"):
                     raise
@@ -703,11 +754,15 @@ class AzureClient:
     def _la_workspace(self, app: AppInfo) -> str:
         """The workspace GUID (customerId) the app's environment writes its logs to."""
         cache = self.__dict__.setdefault("_la_workspaces", {})
+        by_app = self.__dict__.setdefault("_la_app_workspaces", {})
+        if app.id in by_app:   # known already: no ARM read of the app on every poll or reconnect
+            return by_app[app.id]
         app_doc = self.app(app.id)
         env_id = _p(app_doc, "managedEnvironmentId") or _p(app_doc, "environmentId") or ""
         if not env_id:
             raise AzureError("Could not find the managed environment of this app.")
         if env_id in cache:
+            by_app[app.id] = cache[env_id]
             return cache[env_id]
         env = self._call("GET", f"{ARM}{env_id}?api-version={API}").json()
         destination, customer = la.workspace_from_environment(env)
@@ -722,19 +777,41 @@ class AzureClient:
             customer = _p(ws, "customerId") or ""
         if not customer:
             raise AzureError(la.NO_WORKSPACE)
-        cache[env_id] = customer
+        cache[env_id] = by_app[app.id] = customer
         return customer
 
+    LA_RETRIES = 3
+
     def _la_query(self, workspace: str, kql: str) -> list[dict]:
-        """One KQL query. Raises MissingTable when this table form does not exist in the workspace."""
-        try:
-            resp = self._http.post(la.QUERY_URL.format(workspace=workspace), headers=self._la_auth(),
-                                   json={"query": kql, "timespan": "PT2H"}, timeout=(15, 60))
-        except requests.exceptions.SSLError as exc:
-            raise AzureError("TLS certificate verification failed; Log Analytics skipped") from exc
-        except requests.RequestException as exc:
-            raise AzureError(f"network error at api.loganalytics.io: {exc}") from exc
-        self.calls = getattr(self, "calls", 0) + 1
+        """One KQL query. Raises MissingTable when this table form does not exist in the workspace.
+
+        Goes through the same concurrency gate and 429 backoff as ARM calls (a query only reads, so a 429 is retried).
+        """
+        self._ensure_throttle_state()
+        for attempt in range(self.LA_RETRIES + 1):
+            self._throttle_pause()
+            with self._request_gate:
+                self._throttle_pause()
+                try:
+                    resp = self._http.post(la.QUERY_URL.format(workspace=workspace), headers=self._la_auth(),
+                                           json={"query": kql, "timespan": "PT2H"}, timeout=(15, 60))
+                except requests.exceptions.SSLError as exc:
+                    raise AzureError("TLS certificate verification failed; Log Analytics skipped") from exc
+                except requests.RequestException as exc:
+                    raise AzureError(f"network error at api.loganalytics.io: {exc}") from exc
+                self.calls = getattr(self, "calls", 0) + 1
+                if resp.status_code != 429:
+                    self._request_gate.succeeded()
+                    break
+                self.throttled = getattr(self, "throttled", 0) + 1
+                self.last_throttled = time.monotonic()
+                self._request_gate.throttled()
+                if attempt >= self.LA_RETRIES:
+                    raise ThrottledError(la.error_text(resp.status_code, resp.text))
+                delay = self._retry_after(resp, attempt)
+                with self._cooldown_lock:
+                    self._throttle_until = max(self._throttle_until, time.monotonic() + delay)
+            time.sleep(delay)   # outside the gate, so a query that is backing off does not hold a slot
         if resp.status_code in (401, 403):
             raise AzureError(la.NO_ACCESS)
         if la.is_missing_table(resp.status_code, resp.text):
@@ -856,9 +933,12 @@ class AzureClient:
             params.setdefault("container", container)
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         where = f"{parts.netloc}{parts.path}"
+        # A followed stream of a quiet container can stay silent for a long time: no read timeout there (closing
+        # the screen closes the response). A one-off read (follow=false) keeps a bounded read timeout.
+        following = str(params.get("follow", "")).lower() != "false"
         try:
             resp = session.get(clean, headers={"Authorization": "Bearer " + token}, params=params,
-                               stream=True, timeout=(15, 60))
+                               stream=True, timeout=(15, None) if following else (15, 60))
         except requests.exceptions.SSLError as exc:
             raise AzureError(
                 "TLS certificate verification failed; REST endpoint skipped"

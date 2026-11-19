@@ -20,23 +20,13 @@ from .chrome import K9sScreen
 from .describe import DescribeScreen
 from .diagnose import DiagnoseScreen
 from .logs import LogScreen
-from .modals import ConfirmScreen
-from .restart import (
-    expire_power,
-    expire_restart,
-    fail_power,
-    fail_restart,
-    observe_restart,
-    poll_power,
-    power_action,
-    power_busy,
-    power_prompt,
-    prepare_power,
-    prepare_restart,
-)
+from .operations import COLORS as OPERATION_COLORS
+from .operations import DONE, Operation, mirror
+from .operations import observe_restart as observe_restart_op
+from .restart import OperationFlows, apply_power_result
 
 
-class AppScreen(K9sScreen):
+class AppScreen(OperationFlows, K9sScreen):
     AUTO_FOCUS = "#replicas"
     HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("R", "Restart rev"),
              ("m", "Metrics"))
@@ -77,6 +67,7 @@ class AppScreen(K9sScreen):
         self._stable_checks = 0
         self._poll_delay = 5.0
         self._retry_at = 0.0
+        self._op_state = ""   # last operation state seen, to reload the table once when it settles
 
     def compose(self) -> ComposeResult:
         yield from self.chrome()
@@ -98,6 +89,25 @@ class AppScreen(K9sScreen):
         self._note("reading revisions and replicas... (esc cancels)")
         self.load()
         self.set_interval(5.0, self._poll_live)
+        op = self.operation_for(self.target.id)
+        self._op_state = op.state if op else ""
+        self.ensure_operation_watch(self.target.id)
+
+    def on_operation_changed(self, app_id: str, op: Operation | None, revisions) -> None:
+        if app_id != self.target.id or self.closed:
+            return
+        mirror(op, self.target)
+        if revisions is not None:
+            apply_power_result(self.target, op, revisions)
+        state = op.state if op else ""
+        settled = state != self._op_state and state in DONE.values()
+        self._op_state = state
+        if not self.is_attached:
+            return
+        self._render_info()
+        if settled:
+            self._watching = False
+            self.load()
 
     @property
     def CRUMBS(self):
@@ -123,10 +133,10 @@ class AppScreen(K9sScreen):
         t = Text()
         if a.error:
             t.append(f"{a.error}\n", style=C_ALERT)
-        if a.restart_state:
-            color = {"restarting": "yellow", "stopping": "yellow", "starting": "yellow", "restarted": "green",
-                     "stopped": "green", "started": "green", "failed": C_ALERT}.get(a.restart_state, "dim")
-            t.append(f"{a.restart_message}\n", style=color)
+        op = self.operation_for(a.id)
+        if op is not None:
+            color = C_ALERT if op.state == "failed" else OPERATION_COLORS.get(op.state, "dim")
+            t.append(f"{op.message or op.state}\n", style=color)
         if a.latest and a.ready and a.latest != a.ready:
             t.append("newest revision never became ready — press w to see why, or a then l for its logs\n",
                      style=f"bold {C_LABEL}")
@@ -192,35 +202,26 @@ class AppScreen(K9sScreen):
         with self._load_lock:
             self._loading = False
 
-    def _begin_restart_watch(self) -> None:
-        self._watching = True
-        self._restart_watch_until = time.monotonic() + 180
-        self._stable_checks = 0
-
     def _poll_live(self) -> None:
         """Runs every 5 s. Keeps the screen live while something is changing, without polling Azure for nothing.
 
         States (all on this screen instance):
 
             idle ── app DEPLOYING / latest != ready ──► watching (deploy)   re-read every 5 s until settled
-            idle ── R confirmed ─► restart requested ─► watching (restart) replicas probed every 10 s
-                                                         │  new replica ready  ─► restarted ✔ (stop)
-                                                         │  3 min, none ready  ─► not confirmed ✖ (stop)
-                                                         └  403 on the probe   ─► failed ✖ (stop)
+            idle ── R confirmed ─► restart requested ─► watching (restart) the operation watcher (restart.py)
+                                                         │  probes replicas every RESTART_POLL s, then the
+                                                         │  table is read once when the restart settles
             watching (deploy) ── 2 refreshes in a row without a deployment ─► idle
 
-        _restart_watch_until  deadline of a restart watch (0 when none); app.restart_* holds the shown message
+        _restart_watch_until  deadline of a restart watch (0 when none); app.operations holds the shown message
         _stable_checks        refreshes in a row that showed nothing changing
         _retry_at, _poll_delay back-off after a failed refresh: 5 s, doubling up to 60 s
         """
-        if expire_restart(self.target):
-            self._watching = False
-            self._render_info()
-        if self.target.restart_state == "restarting":
-            if self.app.screen is self and time.monotonic() >= self._retry_at:
-                self._retry_at = time.monotonic() + 10
-                self._probe_restart()
-            return
+        op = self.operation_for(self.target.id)
+        if op is not None and op.running:
+            self.ensure_operation_watch(self.target.id)   # the shared watcher (restart.py) follows it
+            if op.kind == "restart":
+                return   # the watcher probes the replicas; no extra table reads meanwhile
         if not self._watching or self.app.screen is not self or time.monotonic() < self._retry_at:
             return
         with self._load_lock:
@@ -230,10 +231,6 @@ class AppScreen(K9sScreen):
 
     def _watch_after_refresh(self) -> None:
         self._poll_delay, self._retry_at = 5.0, 0.0
-        if self.target.restart_state == "restarting":
-            self._watching = not expire_restart(self.target)
-            self._render_info()
-            return
         deploying = self.target.status == "DEPLOYING" or bool(
             self.target.latest and self.target.ready and self.target.latest != self.target.ready)
         if deploying:
@@ -250,38 +247,8 @@ class AppScreen(K9sScreen):
                 self._watching = False
 
     def _watch_failed(self) -> None:
-        if expire_restart(self.target):
-            self._watching = False
-            self._render_info()
-            return
         self._retry_at = time.monotonic() + self._poll_delay
         self._poll_delay = min(self._poll_delay * 2, 60.0)
-
-    @work(thread=True, exclusive=True, group="restart-probe", exit_on_error=False)
-    def _probe_restart(self) -> None:
-        try:
-            replicas = self.app.az.replicas(self.target.id, self.target.restart_revision)
-        except Exception as exc:
-            self.call_ui(self._restart_probe_error, str(exc))
-            return
-        revision = {"name": self.target.restart_revision}
-        self.call_ui(self._restart_probe_result, [(revision, replicas, "")])
-
-    def _restart_probe_result(self, results) -> None:
-        completed = observe_restart(self.target, results)
-        self._render_info()
-        if completed:
-            self._watching = False
-            self.load()
-
-    def _restart_probe_error(self, message: str) -> None:
-        if "403" in message or "forbidden" in message.lower() or "authorization" in message.lower():
-            fail_restart(self.target, f"restart requested but readiness could not be verified: {message}")
-            self._watching = False
-        else:
-            self.target.restart_message = (
-                f"restarting {self.target.restart_revision} · readiness check failed: {message[:100]}")
-        self._render_info()
 
     def _fill(self, results) -> None:
         self._render_info()
@@ -343,8 +310,9 @@ class AppScreen(K9sScreen):
                 table.add_row(*values, key=key)
             self._row_values[key] = values
         self.meta = new_meta
-        if observe_restart(self.target, results):
-            self._watching = False
+        op = self.operation_for(self.target.id)
+        if op is not None and op.running and observe_restart_op(op, results):
+            self.app.operation_changed(self.target.id, op.message, timeout=10)
         self._render_info()
         if selected and selected in table.rows:
             table.move_cursor(row=table.get_row_index(selected))
@@ -391,6 +359,8 @@ class AppScreen(K9sScreen):
     def action_restart(self) -> None:
         if not self.app.guard(self.target.env, "restarting a revision"):
             return
+        if self.refuse_if_busy(self.target.id, self.target.name):
+            return
         meta = self._selected_meta(need_replica=False)
         if not meta:
             return
@@ -402,91 +372,10 @@ class AppScreen(K9sScreen):
             revision, replica, _container = key.split("|", 2)
             if revision == rev and replica != "-":
                 before_restarts += int(str(values[9]))
-
-        def confirmed(ok: bool | None) -> None:
-            if ok:
-                prepare_restart(self.target, rev, before, before_restarts)
-                self._render_info()
-                self._restart(rev)
-        self.app.push_screen(
-            ConfirmScreen(f"Restart revision {rev}\nin {self.target.env}?\n\nAll its replicas will be recreated."),
-            confirmed)
-
-    POWER_POLL = 3.0
+        self.confirm_restart(self.target, rev, before, before_restarts, active=False)
 
     def action_toggle_power(self) -> None:
-        target = self.target
-        action = power_action(target)
-        if not self.app.guard(target.env, "starting" if action == "start" else "stopping"):
-            return
-        if power_busy(target):
-            self.app.notify(f"{target.name} is still {target.restart_state}", severity="warning")
-            return
-
-        def confirmed(ok: bool | None) -> None:
-            if ok:
-                prepare_power(target, action)
-                self._render_info()
-                self._power(action)
-        self.app.push_screen(ConfirmScreen(power_prompt(target, action)), confirmed)
-
-    @work(thread=True, exclusive=True, group="power", exit_on_error=False)
-    def _power(self, action: str) -> None:
-        target = self.target
-        try:
-            (self.app.az.start_app if action == "start" else self.app.az.stop_app)(target.id)
-        except Exception as exc:
-            fail_power(target, action, str(exc))
-            self.call_ui(self._power_failed)
-            return
-        while target.restart_state in ("stopping", "starting"):
-            if expire_power(target):
-                self.call_ui(self._power_failed)
-                return
-            try:
-                done = poll_power(self.app.az, target)
-            except Exception as exc:
-                target.restart_message = f"{target.restart_state}... status check failed: {str(exc)[:80]}"
-                done = False
-            self.call_ui(self._render_info)
-            if done:
-                self.call_ui(self._power_done)
-                return
-            if self.closed:
-                return   # the apps list resumes the watch
-            time.sleep(self.POWER_POLL)
-
-    def _power_failed(self) -> None:
-        self._render_info()
-        self.app.notify(self.target.restart_message, severity="error", timeout=15)
-
-    def _power_done(self) -> None:
-        self._render_info()
-        self.app.notify(f"{self.target.name} {self.target.restart_state}", timeout=8)
-        self.load()
-
-    @work(thread=True, exit_on_error=False)
-    def _restart(self, rev: str) -> None:
-        try:
-            self.app.az.restart_revision(self.target.id, rev)
-            self.app.call_from_thread(self._begin_restart_watch)
-            self.app.call_from_thread(self._restart_accepted)
-        except Exception as exc:
-            self.app.call_from_thread(self._restart_failed, str(exc))
-        # Re-read the table once Azure has had a moment to create the new replica. A timer on the UI thread
-        # instead of time.sleep(3) here, so this worker thread is not held for nothing.
-        self.app.call_from_thread(self.set_timer, 3, self.load)
-
-    def _restart_accepted(self) -> None:
-        self.target.restart_message = (f"restart accepted · waiting for new ready replicas "
-                                       f"({self.target.restart_revision})")
-        self._render_info()
-
-    def _restart_failed(self, message: str) -> None:
-        fail_restart(self.target, f"restart failed: {message}")
-        self._watching = False
-        self._render_info()
-        self.app.notify(self.target.restart_message, severity="error", timeout=15)
+        self.confirm_power(self.target)
 
     def action_metrics(self) -> None:
         from .insights import InsightsScreen

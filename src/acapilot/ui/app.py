@@ -14,6 +14,7 @@ from textual import work
 from textual.app import App, SystemCommand
 from textual.binding import Binding
 from textual.theme import Theme
+from textual.worker import get_current_worker
 
 from .. import __version__, glyphs, updates
 from ..branding import (
@@ -32,7 +33,7 @@ from ..branding import (
 )
 from ..models import AppInfo
 from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
-from ..util import _p
+from ..util import _p, is_prod
 from .apps import AppsScreen
 from .chrome import K9sScreen, Pet
 from .compare import start_compare
@@ -40,6 +41,7 @@ from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
 from .logs import LogScreen
+from .operations import OperationTracker
 
 try:
     from textual.app import SuspendNotSupported
@@ -50,6 +52,38 @@ except ImportError:  # pragma: no cover
 NOTIFY_HISTORY = 100
 NOTIFY_DEDUPE_SECONDS = 30.0
 NOTIFY_TIMEOUTS = {"information": 4.0, "warning": 8.0, "error": 15.0}
+LOG_BUFFER_APPS = 20       # session log history is kept for this many apps (oldest dropped first)
+LOG_BUFFER_REPLICAS = 10   # and this many replicas per app
+
+
+class _Capped(dict):
+    """A dict that drops its oldest entries beyond `limit`; values may be capped further by `on_add`."""
+
+    def __init__(self, limit: int, on_add=None) -> None:
+        super().__init__()
+        self.limit, self.on_add = limit, on_add
+
+    def __setitem__(self, key, value) -> None:
+        if key not in self and self.on_add is not None:
+            self.on_add(value)
+        super().__setitem__(key, value)
+        while len(self) > self.limit:
+            del self[next(iter(self))]
+
+    def setdefault(self, key, default=None):
+        if key not in self:
+            self[key] = default
+        return self[key]
+
+
+def _cap_replicas(buffer) -> None:
+    """Limit a SessionBuffer to LOG_BUFFER_REPLICAS replicas (replicas restart with new names)."""
+    replicas = getattr(buffer, "replicas", None)
+    if isinstance(replicas, dict) and not isinstance(replicas, _Capped):
+        capped = _Capped(LOG_BUFFER_REPLICAS)
+        for key, value in replicas.items():
+            capped[key] = value
+        buffer.replicas = capped
 
 
 @dataclass
@@ -136,7 +170,9 @@ class Acapilot(App):
         self.alert = False
         self._auth_notice_shown = False
         self.update_info: updates.UpdateInfo | None = None
-        self.log_buffers: dict = {}  # app id -> evidence.SessionBuffer; log history for this session, memory only
+        # app id -> evidence.SessionBuffer; log history for this session, memory only, capped (oldest dropped)
+        self.log_buffers: dict = _Capped(LOG_BUFFER_APPS, _cap_replicas)
+        self.operations = OperationTracker()   # restart / start / stop progress by app id (operations.py)
         self.auth_expired = False    # set when Azure says the sign-in expired; shown in the status bar until L
         self._auth_banner_at = 0.0
         self.crash_log = None
@@ -168,6 +204,21 @@ class Acapilot(App):
         from .modals import NotificationsScreen
         if not isinstance(self.screen, NotificationsScreen):
             self.push_screen(NotificationsScreen())
+
+    def operation_changed(self, app_id: str, toast: str = "", severity: str = "information", revisions=None,
+                          timeout: float | None = None) -> None:
+        """A restart / start / stop changed: every screen that shows the app redraws it from the tracker."""
+        op = self.operations.get(app_id)
+        for screen in list(self.screen_stack):
+            handler = getattr(screen, "on_operation_changed", None)
+            if handler is not None:
+                try:
+                    handler(app_id, op, revisions)
+                except Exception:
+                    if screen.is_attached:
+                        raise
+        if toast:
+            self.notify(toast, severity=severity, timeout=timeout)
 
     def remember_wrap(self, wrapped: bool) -> None:
         self.view_wrap = wrapped
@@ -501,29 +552,58 @@ class Acapilot(App):
             self.notify("This app has no ingress URL", severity="warning")
 
     # ---- replicas, logs, shell
-    @work(thread=True, group="pick", exit_on_error=False)
     def first_replica_then(self, app: AppInfo, what: str) -> None:
+        """Logs or shell for the first running container. Only the latest request counts, and its result is dropped
+        when the screen that asked is no longer on top (l, l, m must not stack log screens)."""
+        from textual.command import CommandPalette
+        asker = self.screen
+        if isinstance(asker, CommandPalette) and len(self.screen_stack) > 1:
+            asker = self.screen_stack[-2]   # the palette closes before the result arrives
+        self._first_replica(app, what, asker)
+
+    @work(thread=True, group="pick", exclusive=True, exit_on_error=False)
+    def _first_replica(self, app: AppInfo, what: str, asker) -> None:
+        worker = get_current_worker()
         try:
             if not app.revisions:
                 app.apply_revisions(self.az.revisions(app.id))
             rev = app.primary_revision()
             replicas = self.az.replicas(app.id, rev) if rev else []
         except Exception as exc:
-            self.call_from_thread(self.notify, f"{app.name}: {exc}", severity="error", timeout=10)
+            if not worker.is_cancelled:
+                self.call_from_thread(self.notify, f"{app.name}: {exc}", severity="error", timeout=10)
+            return
+        if worker.is_cancelled:
             return
         for rep in replicas:
             for c in _p(rep, "containers") or []:
-                target = (app, rev, rep["name"], c["name"])
-                if what == "logs":
-                    self.call_from_thread(self.push_screen, LogScreen(*target))
-                else:
-                    self.call_from_thread(self.exec_into, *target, inline=(what == "shell_here"))
+                self.call_from_thread(self._replica_found, worker, asker, what, (app, rev, rep["name"], c["name"]))
                 return
         self.call_from_thread(self.notify, f"{app.name} has no running replicas (scaled to zero?)",
                               severity="warning")
 
-    def exec_into(self, app: AppInfo, revision: str, replica: str, cname: str, inline: bool = False) -> None:
+    def _replica_found(self, worker, asker, what: str, target: tuple) -> None:
+        if worker.is_cancelled or self.screen is not asker:
+            return   # a newer request replaced this one, or the user moved on
+        if what == "logs":
+            self.push_screen(LogScreen(*target))
+        else:
+            self.exec_into(*target, inline=(what == "shell_here"))
+
+    def exec_into(self, app: AppInfo, revision: str, replica: str, cname: str, inline: bool = False,
+                  confirmed: bool = False) -> None:
         if not self.guard(app.env, "opening a shell"):
+            return
+        if is_prod(app.env) and not confirmed:
+            from .modals import ConfirmScreen
+            from .restart import production_warning
+
+            def answered(ok: bool | None) -> None:
+                if ok:
+                    self.exec_into(app, revision, replica, cname, inline=inline, confirmed=True)
+            self.push_screen(ConfirmScreen(f"Open a shell in {app.name}\nin {app.env}?\n\n"
+                                           f"replica {replica} · container {cname}{production_warning(app.env)}"),
+                             answered)
             return
         args = ["containerapp", "exec", "-n", app.name, "-g", app.rg, "--subscription", app.sub,
                 "--revision", revision, "--replica", replica, "--container", cname, "--command", self.shell]

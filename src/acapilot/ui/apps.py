@@ -23,28 +23,17 @@ from ..models import AppInfo
 from ..util import _p, clip, deployed_text, deployment_badges, image_tag, now_ist, rev_suffix, short_image
 from .chrome import CommandSuggester, K9sScreen
 from .columns import visible_columns
-from .commands import APP_VERBS, match_apps, parse
+from .commands import APP_VERBS, POWER_VERBS, match_apps, parse
 from .compare import start_compare
 from .describe import DescribeScreen
 from .detail import AppScreen
 from .diagnose import DiagnoseScreen
 from .freshness import ago, spinner
 from .insights import InsightsScreen
-from .modals import ConfirmScreen, ContextScreen, FilterScreen, HelpScreen
-from .restart import (
-    POWER_STATES,
-    expire_power,
-    expire_restart,
-    fail_power,
-    fail_restart,
-    observe_restart,
-    poll_power,
-    power_action,
-    power_busy,
-    power_prompt,
-    prepare_power,
-    prepare_restart,
-)
+from .modals import ContextScreen, FilterScreen, HelpScreen
+from .operations import COLORS as OPERATION_COLORS
+from .operations import Operation, mirror
+from .restart import OperationFlows, apply_power_result
 
 # (header, key, width). ENVIRONMENT is left out while one environment is selected: every row would repeat it.
 COLUMNS = (("STATUS", "status", 13), ("ENVIRONMENT", "env", 24), ("APP", "name", 30), ("REPLICAS", "replicas", 8),
@@ -52,7 +41,7 @@ COLUMNS = (("STATUS", "status", 13), ("ENVIRONMENT", "env", 24), ("APP", "name",
 PROBLEMS = "problems"
 
 
-class AppsScreen(K9sScreen):
+class AppsScreen(OperationFlows, K9sScreen):
     AUTO_FOCUS = "#apps"
     CRUMBS = ["apps"]
     HINTS = (("enter", "Open"), ("w", "Why?"), ("l", "Logs"), ("m", "Metrics"), ("/", "Search"), ("f", "Filters"))
@@ -62,6 +51,7 @@ class AppsScreen(K9sScreen):
         Binding("d", "describe", "Describe"),
         Binding("R", "restart", "Restart"),
         Binding("T", "toggle_power", "Start/Stop app", show=False),
+        Binding("r", "reload", "Refresh", show=False),
         Binding("w", "why", "Why failing?"),
         Binding("c", "compare", "Compare envs"),
         Binding("m", "metrics", "Metrics & changes"),
@@ -166,11 +156,20 @@ class AppsScreen(K9sScreen):
         self.refresh_chrome()
         self.set_crumbs(self.CRUMBS)
         self._rebuild()
-        for app in self.all_apps:
-            if app.restart_state == "restarting":
-                self._watch_restart(app)
-            elif app.restart_state in POWER_STATES:
-                self._watch_power(app, "start" if app.restart_state == "starting" else "stop")
+        for app_id in self.operations.running_ids():
+            self.ensure_operation_watch(app_id)   # no-op while a live watcher already follows it
+
+    def on_operation_changed(self, app_id: str, op: Operation | None, revisions) -> None:
+        """The tracker changed for `app_id`: copy it onto the current row's AppInfo and redraw."""
+        app = self.by_id.get(app_id)
+        if app is None:
+            return
+        mirror(op, app)
+        if revisions is not None:
+            apply_power_result(app, op, revisions)
+            self._cache_dirty = True
+        if self.is_attached:
+            self._rebuild()
 
     WATCHDOG_SECONDS = 180  # a refresh that takes longer than this is abandoned and started again
 
@@ -359,10 +358,6 @@ class AppsScreen(K9sScreen):
                 a.cached_deployed = old.cached_deployed
                 if not a.deployed_by and old.deployed_by:   # no tag: keep what the activity log or cache said
                     a.deployed_by, a.deployed_by_source = old.deployed_by, old.deployed_by_source
-                a.restart_state, a.restart_revision = old.restart_state, old.restart_revision
-                a.restart_message, a.restart_started_at = old.restart_message, old.restart_started_at
-                a.restart_deadline, a.restart_before = old.restart_deadline, old.restart_before
-                a.restart_before_restarts = old.restart_before_restarts
                 # unchanged in the list -> the revisions read so far still counts; changed -> read again now
                 a.checked_at = old.checked_at if old.fingerprint == a.fingerprint else 0.0
         call(self._set_apps, apps)
@@ -370,6 +365,11 @@ class AppsScreen(K9sScreen):
         call(self.fetch_statuses, force, generation)
 
     def _set_apps(self, apps: list[AppInfo]) -> None:
+        tracker = self.operations
+        for a in apps:   # progress lives in the tracker by app id; the new objects show it too
+            op = tracker.get(a.id)
+            if op is not None:
+                mirror(op, a)
         self.all_apps, self.by_id = apps, {a.id: a for a in apps}
         self.envs = sorted({a.env for a in apps})
         if self.env_hint and not self.env_choice:
@@ -479,13 +479,10 @@ class AppsScreen(K9sScreen):
         self.refresh_chrome()
 
     @staticmethod
-    def _cells(a: AppInfo, deployer: str = "-") -> dict:
+    def _cells(a: AppInfo, deployer: str = "-", op: Operation | None = None) -> dict:
         deployed = PENDING if a.status == PENDING else deployed_text(a.deployed)
-        if a.restart_state:
-            note = a.restart_message or a.restart_state
-            color = {"restarting": "yellow", "stopping": "yellow", "starting": "yellow", "restarted": "green",
-                     "stopped": "green", "started": "green", "failed": "red"}.get(a.restart_state, "dim")
-            detail = Text(note, style=color)
+        if op is not None:
+            detail = Text(op.message or op.state, style=OPERATION_COLORS.get(op.state, "dim"))
         elif a.stale:
             note = "cached status; refreshing" if not a.revisions else "last known status; Azure was busy"
             detail = Text(note, style="yellow")
@@ -585,7 +582,7 @@ class AppsScreen(K9sScreen):
                     self._rendered_cells.pop(row_key.value, None)
         badges = deployment_badges([app.deployed_by for app in visible.values()])
         for app in visible.values():
-            cells = self._cells(app, badges.get(app.deployed_by, "-"))
+            cells = self._cells(app, badges.get(app.deployed_by, "-"), self.operations.get(app.id))
             if app.id in table.rows:
                 for key in self._columns:
                     if cells[key] != self._rendered_cells.get(app.id, {}).get(key):
@@ -862,136 +859,17 @@ class AppsScreen(K9sScreen):
         target = self._selected()
         if not target or not self.app.guard(target.env, "restarting a revision"):
             return
-        active = target.active
-        if not active:
+        if self.refuse_if_busy(target.id, target.name):
+            return
+        if not target.active:
             self.app.notify(f"{target.name} has no active revision to restart", severity="warning")
             return
-        revision = target.primary_revision()
-
-        def confirmed(ok: bool | None) -> None:
-            if ok:
-                self._restart_selected(target, revision)
-        self.app.push_screen(
-            ConfirmScreen(f"Restart active revision {revision}\nin {target.env}?\n\n"
-                          "All its replicas will be recreated."),
-            confirmed)
-
-    @work(thread=True, exit_on_error=False)
-    def _restart_selected(self, target: AppInfo, revision: str) -> None:
-        try:
-            before = self.app.az.replicas(target.id, revision)
-            names = [replica.get("name", "") for replica in before if replica.get("name")]
-            before_restarts = sum(int(container.get("restartCount") or 0)
-                                  for replica in before
-                                  for container in (_p(replica, "containers") or []))
-        except Exception as exc:
-            fail_restart(target, f"restart aborted; could not read current replicas: {exc}")
-            self.app.call_from_thread(self._rebuild)
-            self.app.call_from_thread(self.app.notify, target.restart_message,
-                                      severity="error", timeout=15)
-            return
-        prepare_restart(target, revision, names, before_restarts)
-        self.app.call_from_thread(self._rebuild)
-        try:
-            self.app.az.restart_revision(target.id, revision)
-            target.restart_message = f"restart accepted · waiting for new ready replicas ({revision})"
-            self.app.call_from_thread(self._rebuild)
-            self.app.call_from_thread(self.app.notify, target.restart_message, timeout=8)
-            self.app.call_from_thread(self._watch_restart, target)
-        except Exception as exc:
-            fail_restart(target, f"restart failed: {exc}")
-            self.app.call_from_thread(self._rebuild)
-            self.app.call_from_thread(self.app.notify, target.restart_message,
-                                      severity="error", timeout=15)
-
-    @work(thread=True, exclusive=True, group="restart-watch", exit_on_error=False)
-    def _watch_restart(self, target: AppInfo) -> None:
-        while target.restart_state == "restarting":
-            if expire_restart(target):
-                self.app.call_from_thread(self._rebuild)
-                self.app.call_from_thread(self.app.notify, target.restart_message,
-                                          severity="error", timeout=15)
-                return
-            if self.app.screen is not self:
-                return
-            time.sleep(10)
-            if target.restart_state != "restarting" or self.app.screen is not self:
-                return
-            try:
-                replicas = self.app.az.replicas(target.id, target.restart_revision)
-            except Exception as exc:
-                message = str(exc)
-                if "403" in message or "forbidden" in message.lower() or "authorization" in message.lower():
-                    fail_restart(target, f"restart requested but readiness could not be verified: {message}")
-                    self.app.call_from_thread(self._rebuild)
-                    self.app.call_from_thread(self.app.notify, target.restart_message,
-                                              severity="error", timeout=15)
-                    return
-                target.restart_message = (f"restarting {target.restart_revision} · "
-                                          f"readiness check failed: {message[:100]}")
-                self.app.call_from_thread(self._rebuild)
-                continue
-            completed = observe_restart(target, [({"name": target.restart_revision}, replicas, "")])
-            self.app.call_from_thread(self._rebuild)
-            if completed:
-                self.app.call_from_thread(self.app.notify, target.restart_message, timeout=10)
-                return
-
-    POWER_POLL = 3.0   # seconds between status reads while an app is stopping or starting
+        self.confirm_restart(target, target.primary_revision())
 
     def action_toggle_power(self) -> None:
         target = self._selected()
         if target is not None:
-            self._confirm_power(target)
-
-    def _confirm_power(self, target: AppInfo) -> None:
-        action = power_action(target)
-        if not self.app.guard(target.env, "starting" if action == "start" else "stopping"):
-            return
-        if power_busy(target):
-            self.app.notify(f"{target.name} is still {target.restart_state}", severity="warning")
-            return
-
-        def confirmed(ok: bool | None) -> None:
-            if ok:
-                prepare_power(target, action)
-                self._rebuild()
-                self._power_selected(target, action)
-        self.app.push_screen(ConfirmScreen(power_prompt(target, action)), confirmed)
-
-    @work(thread=True, exit_on_error=False)
-    def _power_selected(self, target: AppInfo, action: str) -> None:
-        try:
-            (self.app.az.start_app if action == "start" else self.app.az.stop_app)(target.id)
-        except Exception as exc:
-            fail_power(target, action, str(exc))
-            self.app.call_from_thread(self._rebuild)
-            self.app.call_from_thread(self.app.notify, target.restart_message, severity="error", timeout=15)
-            return
-        self.app.call_from_thread(self._rebuild)
-        self.app.call_from_thread(self.app.notify, f"{action} accepted for {target.name}; waiting for Azure",
-                                  timeout=6)
-        self._watch_power(target, action)
-
-    @work(thread=True, exclusive=True, group="power-watch", exit_on_error=False)
-    def _watch_power(self, target: AppInfo, action: str) -> None:
-        while target.restart_state in POWER_STATES:
-            if expire_power(target):
-                self.app.call_from_thread(self._rebuild)
-                self.app.call_from_thread(self.app.notify, target.restart_message, severity="error", timeout=15)
-                return
-            try:
-                done = poll_power(self.app.az, target)
-            except Exception as exc:
-                target.restart_message = f"{target.restart_state}... status check failed: {str(exc)[:80]}"
-                done = False
-            self.app.call_from_thread(self._rebuild)
-            if done:
-                self.app.call_from_thread(self.app.notify, f"{target.name} {target.restart_state}", timeout=8)
-                return
-            if self.app.screen is not self:
-                return   # resumed by on_screen_resume
-            time.sleep(self.POWER_POLL)
+            self.confirm_power(target)
 
     def _set_status_message(self, msg: str) -> None:
         self.query_one("#statusbar", Static).update(Text(msg, style="dim"))
@@ -1319,8 +1197,8 @@ class AppsScreen(K9sScreen):
             self.app.push_screen(DescribeScreen(target))
         elif verb == "compare":
             start_compare(self.app, target, self.all_apps)
-        elif verb in ("start", "stop"):
-            self._confirm_power(target)
+        elif verb in POWER_VERBS:
+            self.confirm_power(target, verb)
 
     def action_cycle_env(self) -> None:
         options = [""] + self.envs

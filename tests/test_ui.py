@@ -1,6 +1,8 @@
 """End-to-end smoke tests driving the real UI against mock Azure data."""
 import asyncio
+import time
 
+from textual.css.query import NoMatches
 from textual.widgets import DataTable, Log, Select, TabbedContent
 
 from acapilot import viewstate
@@ -188,9 +190,11 @@ def test_context_picker_and_auth_shortcuts_are_visible():
             await pilot.press("escape")
             assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
             await pilot.press("L")
-            assert await wait_until(pilot, lambda: app._notifications)
+            assert await wait_until(pilot, lambda: any(n.text == "Mock mode: would run az login."
+                                                       for n in app.notification_history))
             await pilot.press("K")
-            assert await wait_until(pilot, lambda: app._notifications)
+            assert await wait_until(pilot, lambda: any(n.text == "Mock mode: would run az logout."
+                                                       for n in app.notification_history))
     run(scenario)
 
 
@@ -228,11 +232,11 @@ def test_secret_values_are_blocked_in_read_only_environments():
             screen = app.screen
             assert isinstance(screen, DescribeScreen) and "dev" in screen.target.env
             await pilot.press("s")
-            assert await wait_until(pilot, lambda: any("read-only" in n.message for n in app._notifications))
+            assert await wait_until(pilot, lambda: any("read-only" in n.text for n in app.notification_history))
             await pilot.pause(0.3)  # settle: give a (wrong) confirmation dialog the chance to open
             assert app.screen is screen, "no confirmation dialog may open in a read-only environment"
             assert screen.secret_values is None
-            assert any("read-only" in n.message for n in app._notifications)
+            assert any("read-only" in n.text for n in app.notification_history)
     run(scenario)
 
 
@@ -252,17 +256,23 @@ def test_log_markers_are_shown_but_never_copied():
     assert screen._visible("marker") and not screen._visible("info")
 
 
+# Errors a condition may raise while the screen is still being built (a widget not mounted yet, a row not loaded).
+_NOT_READY = (NoMatches, LookupError, AttributeError, TypeError, ValueError)
+
+
 async def wait_until(pilot, condition, timeout=15.0, step=0.2):
-    """Poll instead of a fixed pause: Windows CI runners are much slower than a laptop."""
-    waited = 0.0
-    while waited < timeout:
+    """Poll instead of a fixed pause: Windows CI runners are much slower than a laptop.
+
+    "Not ready yet" errors are ignored while polling; the final check runs unguarded, so a condition that is
+    broken (or still not ready at the deadline) fails with its real error instead of a bare False."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
             if condition():
                 return True
-        except Exception:
+        except _NOT_READY:
             pass
         await pilot.pause(step)
-        waited += step
     return bool(condition())
 
 

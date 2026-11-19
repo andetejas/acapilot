@@ -20,8 +20,9 @@ block_cipher = None
 textual_datas, textual_binaries, textual_hidden = collect_all("textual")
 
 a = Analysis(
-    ["entry_point.py"],
-    pathex=["../src"],
+    [os.path.join(SPECPATH, "entry_point.py")],  # noqa: F821 - SPECPATH is defined by PyInstaller
+    # SPECPATH is the folder holding this spec (the repo root), so the build works from any working directory.
+    pathex=[os.path.join(SPECPATH, "src")],  # noqa: F821
     binaries=textual_binaries,
     datas=textual_datas,
     hiddenimports=textual_hidden + [
@@ -63,6 +64,7 @@ a = Analysis(
         "acapilot.ui.logs",
         "acapilot.ui.modals",
         "acapilot.ui.restart",
+        "acapilot.ui.operations",
         "acapilot.envedit",
         "acapilot.logreport",
         "acapilot.ui.logsearch",
