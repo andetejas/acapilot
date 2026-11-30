@@ -26,6 +26,13 @@ def is_prod(env: str) -> bool:
     return bool(re.search(r"(^|[-_])(prd|prod|production)($|[-_])", env or "", re.I))
 
 
+def _utc_now() -> datetime:
+    """Now in UTC; a fixed instant in static mode, so ages in the snapshot baselines ("69d ago") never drift."""
+    if os.environ.get("ACAPILOT_STATIC"):
+        return datetime(2026, 11, 18, 12, 0, 0, tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
 def age(ts: str | None) -> str:
     if not ts:
         return "-"
@@ -33,7 +40,7 @@ def age(ts: str | None) -> str:
     if not m:
         return "-"
     started = datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc)
-    secs = int((datetime.now(timezone.utc) - started).total_seconds())
+    secs = int((_utc_now() - started).total_seconds())
     for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
         if secs >= size:
             return f"{secs // size}{unit}"

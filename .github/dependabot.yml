@@ -7,6 +7,12 @@ updates:
       time: "09:00"
       timezone: "Asia/Kolkata"
     open-pull-requests-limit: 5
+    # pytest-textual-snapshot 1.1.0 pins syrupy==4.8.0, and syrupy 4.8.0 needs pytest<9: pip cannot resolve these two
+    # bumps until the plugin releases a newer version. Leave them out; bump by hand (see constraints-test.txt).
+    ignore:
+      - dependency-name: "pytest"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "syrupy"
     groups:
       python-minor-patch:
         update-types:

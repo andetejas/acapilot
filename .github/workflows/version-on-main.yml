@@ -16,9 +16,14 @@ concurrency:
 jobs:
   version:
     # The release commit is tagged and pushed by this job. Do not run it again
-    # for that bot-authored commit.
+    # for that bot-authored commit. Dependabot dependency bumps do not release either: a squash-merged Dependabot PR
+    # is authored by dependabot[bot] (the person who clicked merge is only the pusher) and is titled "Build(deps...".
     if: >-
       github.actor != 'github-actions[bot]' &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.head_commit.author.name != 'dependabot[bot]' &&
+      !startsWith(github.event.head_commit.message, 'Build(deps') &&
+      !startsWith(github.event.head_commit.message, 'build(deps') &&
       !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     steps:

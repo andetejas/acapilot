@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **CI fix, snapshots no longer age:** the "69d ago" text in the screen snapshots counted from the real date, so every
+  pull request and main turned red once a day passed. Static mode now uses a fixed clock. Dependabot no longer opens
+  pytest 9 / syrupy bumps that cannot be installed together with the snapshot plugin. Merging a Dependabot pull
+  request no longer creates a release (the notes stay under Unreleased for the next real change).
 ## 0.1.18
 
 - **Restart, start and stop are tracked by app:** progress no longer gets stuck on "stopping..." after the list

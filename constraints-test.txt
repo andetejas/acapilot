@@ -1,6 +1,8 @@
 # Exact versions of the libraries the UI tests and SVG snapshots depend on, so a new Textual/Rich/pytest release
 # cannot turn CI red overnight. Used by CI only: pip install -e ".[dev]" -c constraints-test.txt
 # Bump on purpose (update the snapshots if the rendering changed) and keep release.yml unaffected.
+# pytest stays below 9 and syrupy at 4.8.0 on purpose: pytest-textual-snapshot pins syrupy==4.8.0 and syrupy 4.8.0 needs
+# pytest<9, so pip cannot resolve newer ones. Move all three together when the plugin allows it.
 pytest==8.4.2
 pytest-textual-snapshot==1.1.0
 pytest-timeout==2.4.0
