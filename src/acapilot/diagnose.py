@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass, field
 
 from . import evidence as ev
+from .imagepin import LABELS as PIN_LABELS
+from .imagepin import unpinned
 from .masking import redact
 from .models import AppInfo
 from .util import _p
@@ -310,6 +312,15 @@ def analyze(app: AppInfo, app_json: dict | None, revisions: list, replicas: dict
                                 "Azure marks a revision Unhealthy when its replicas fail health checks."
                                 + ("" if has_probes else " No probes are configured, so Azure's defaults apply."),
                                 hints=["Check the probe settings in describe → Containers."], category="unhealthy"))
+
+    images = [c.get("image") for c in (template.get("containers") or []) + (template.get("initContainers") or [])]
+    if loose := unpinned(images or [app.image]):
+        findings.append(Finding(INFO, "Image is not pinned",
+                                "The code can change without a deployment: a restart, scale-out or new revision may "
+                                "pull a different image than the one that was tested.",
+                                evidence=[f"config: {_clip(image)} {PIN_LABELS[issue]}" for image, issue in loose],
+                                hints=["Deploy with an explicit version tag (repo:1.4.2) or a digest "
+                                       "(repo@sha256:...)."], category="image-pin"))
 
     scale = template.get("scale") or {}
     if app.status == "IDLE" and not scale.get("minReplicas"):

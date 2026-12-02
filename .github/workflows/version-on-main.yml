@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out main
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
@@ -36,6 +36,10 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # The merge that started this run. Read its message from here, not from the tip of main: when two pull
+          # requests merge close together, the tip may already be the next one, which would lose a [minor] or
+          # [major] in this one's title and cut a release for the wrong change.
+          TRIGGER_SHA: ${{ github.sha }}
         run: |
           git fetch origin main --quiet
           git rebase origin/main
@@ -50,7 +54,8 @@ jobs:
           # 0.1.0 -> 0.1.1 on every merge; [minor] / [major] in the PR title bump further; a version with no tag
           # yet (the first 0.1.0, or one set by hand) is released as it is. See scripts/next_version.py.
           $current = $match.Groups['version'].Value
-          $message = git log -1 --pretty=%B
+          $message = git log -1 --pretty=%B $env:TRIGGER_SHA
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the message of $env:TRIGGER_SHA." }
           $bumpArgs = @('scripts/next_version.py', '--current', $current, '--message', ($message -join "`n"))
           if (git ls-remote --tags origin "refs/tags/v$current") { $bumpArgs += '--tag-exists' }
           $nextText = (python3 @bumpArgs).Trim()

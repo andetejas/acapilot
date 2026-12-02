@@ -73,7 +73,8 @@ class Doctor:
 
     def checks(self) -> Iterator[Check]:
         for name in ("acapilot", "config", "certificates", "az_cli", "sign_in", "azure_access", "container_apps",
-                     "log_host", "log_token", "chocolatey", "update_source", "terminal", "crash_logs"):
+                     "log_host", "log_token", "chocolatey", "update_source", "folder_permissions", "terminal",
+                     "crash_logs"):
             try:
                 result = getattr(self, f"check_{name}")()
             except Exception as exc:  # a check must never stop the others
@@ -272,6 +273,52 @@ class Doctor:
                          "Press U in acapilot to upgrade.")
         return Check("Update source", PASS, f"{where} · newest {result.latest}, you are up to date")
 
+    def _acl_lines(self, folder: str) -> list[str]:
+        """'SID|rights|Allow' per access rule of a folder (PowerShell; the path goes through the environment)."""
+        script = ("$a = Get-Acl -LiteralPath $env:ACAPILOT_ACL_PATH; foreach ($r in $a.Access) { "
+                  "try { $sid = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } "
+                  "catch { $sid = [string]$r.IdentityReference }; "
+                  "'{0}|{1}|{2}' -f $sid, [int64][int]$r.FileSystemRights, $r.AccessControlType }")
+        result = self.run_process(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                                  stdin=subprocess.DEVNULL, env={**os.environ, "ACAPILOT_ACL_PATH": folder},
+                                  **_quiet())
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "Get-Acl failed").strip()[:200])
+        return [line for line in (result.stdout or "").splitlines() if line.strip()]
+
+    def _install_folders(self) -> list[tuple[str, str]]:
+        """(label, folder) for the folders an administrator may run code from: the acapilot program folder and
+        the Chocolatey update folder (a priority-1 package source)."""
+        folders: list[tuple[str, str]] = []
+        exe = sys.executable if getattr(sys, "frozen", False) else (self.which("acapilot") or "")
+        if exe:
+            folders.append(("program folder", os.path.dirname(os.path.abspath(exe))))
+        source = self.cfg.update_source or ""
+        if re.match(r"^([a-zA-Z]:\\|\\\\)", source) and os.path.isdir(source):
+            folders.append(("update folder", source))
+        return folders
+
+    def check_folder_permissions(self) -> Check | None:
+        if self.system != "Windows":
+            return None
+        risky, checked = [], 0
+        for label, folder in self._install_folders():
+            if folder.lower().startswith(os.path.expandvars("%LOCALAPPDATA%").lower()):
+                continue   # a per-user (portable) install: only that user and admins can write there anyway
+            groups = writable_by_others(self._acl_lines(folder))
+            checked += 1
+            if groups:
+                risky.append(f"{label} {folder} ({', '.join(groups)})")
+        if not checked:
+            return None
+        if risky:
+            return Check("Folder permissions", WARN, "other users can write to: " + "; ".join(risky),
+                         "An administrator should restrict it: icacls \"<folder>\" /inheritance:r /grant:r "
+                         "*S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX  "
+                         "(install.ps1 does this for new folders; see SECURITY.md).")
+        return Check("Folder permissions", PASS, "only administrators can change the acapilot and update folders")
+
     def check_terminal(self) -> Check | None:
         if self.system != "Windows":
             return None
@@ -342,3 +389,31 @@ def run(cfg: config_mod.Config, config_path: str | None = None, make_client: Cal
     console.print()
     console.print(Text(summary(results), style="bold red" if failed else "bold green"))
     return 1 if failed else 0
+
+
+# Groups that any signed-in person belongs to. If they can write where acapilot (or its Chocolatey source) lives, a
+# standard user could plant a file that an administrator later runs.
+BROAD_GROUPS = {"S-1-1-0": "Everyone", "S-1-5-11": "Authenticated Users", "S-1-5-32-545": "Users",
+                "S-1-5-4": "Interactive"}
+# Write-type bits of a Windows access mask: write/append data, delete child, delete, change permissions or owner,
+# generic write, generic all.
+WRITE_BITS = 0x2 | 0x4 | 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x40000000 | 0x10000000
+
+
+def writable_by_others(acl_lines: list[str]) -> list[str]:
+    """Names of broad groups (Everyone, Users, Authenticated Users, Domain Users...) with a write-type Allow rule,
+    from 'SID|rights|Allow' lines. Deny rules are ignored, so this can over-warn but never under-warn."""
+    found: list[str] = []
+    for line in acl_lines:
+        parts = line.strip().split("|")
+        if len(parts) != 3 or parts[2].strip().lower() != "allow":
+            continue
+        sid, rights = parts[0].strip(), parts[1].strip()
+        name = BROAD_GROUPS.get(sid) or ("Domain Users" if re.fullmatch(r"S-1-5-21-[\d-]+-513", sid) else "")
+        try:
+            mask = int(rights) & 0xFFFFFFFF
+        except ValueError:
+            continue
+        if name and mask & WRITE_BITS and name not in found:
+            found.append(name)
+    return found

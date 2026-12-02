@@ -6,6 +6,22 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Verify what you download:** every release now has an SBOM (`acapilot-X.Y.Z-sbom.cdx.json`, CycloneDX) and, while
+  the repository is public, signed GitHub build provenance for `acapilot.exe`, the zip and the package
+  (`gh attestation verify <file> -R andetejas/acapilot`).
+- **Safer release pipeline:** releases are built only from a tag on `main`; building and testing run with a read-only
+  token in one job, and a separate publish job that runs no repository code holds the write token. Every GitHub
+  Action is pinned to a commit SHA, and everything inside the executable is installed from a hash-locked file
+  (`requirements/build.txt`). The version job reads the merge that started it, so two quick merges can no longer
+  lose a `[minor]`. A nightly `pip-audit` scan checks the shipped dependencies.
+- **Locked install folders on shared machines:** the Chocolatey install folder (`C:\ProgramData\acapilot`, on the
+  machine PATH) and the package folder chosen in `install.ps1` can now only be changed by administrators, so a
+  standard user on a shared AVD host cannot plant a package or DLL that an administrator later runs
+  (`-KeepFolderPermissions` opts out). `acapilot doctor` warns when other users can write to either folder.
+- **Unpinned images flagged:** apps whose image uses `:latest` or no tag show `!` after the TAG, a note in the
+  preview and describe, and an information finding in **Why is it failing?**; `:unpinned` lists only those apps.
+  Such an app can run different code after a restart or scale-out without anyone deploying.
+
 ## 0.1.19
 
 - **CI fix, snapshots no longer age:** the "69d ago" text in the screen snapshots counted from the real date, so every

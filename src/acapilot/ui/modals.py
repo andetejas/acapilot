@@ -32,7 +32,7 @@ class HelpScreen(ModalScreen):
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
                        (":", "command line (tab completes): logs|why|metrics|describe|compare|start|stop <app>, "
-                              "env <x>, sub <x>, problems, all, help, quit"),
+                              "env <x>, sub <x>, problems, unpinned, all, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
                        ("K", "Azure logout"),

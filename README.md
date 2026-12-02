@@ -86,8 +86,20 @@ acapilot into `C:\ProgramData\acapilot` (on `PATH`) and saves the folder as `upd
 Without Chocolatey the installer offers a **portable** install into `%LOCALAPPDATA%\Programs\acapilot`; portable
 copies are upgraded by running `install.ps1` from the next zip.
 
-Verify a download with `Get-FileHash .\acapilot-X.Y.Z-windows.zip` against the `.sha256` file. Until the
-executable is code-signed, Windows SmartScreen may show an "Unknown publisher" warning.
+The installer locks the package folder and `C:\ProgramData\acapilot` so only administrators can change them (other
+users can read and run). On a shared host this stops a standard user from planting a package or DLL that an
+administrator later runs. Add `-KeepFolderPermissions` to leave an existing folder as it is; see
+[SECURITY.md](SECURITY.md#install-folders-shared-machines).
+
+**Verify a download.** Every release carries a `.sha256` checksum, a signed GitHub build provenance for the zip,
+the package and `acapilot.exe`, and an SBOM (`acapilot-X.Y.Z-sbom.cdx.json`) listing every component inside:
+
+```powershell
+Get-FileHash .\acapilot-X.Y.Z-windows.zip                                  # compare with the .sha256 file
+gh attestation verify .\acapilot-X.Y.Z-windows.zip -R andetejas/acapilot   # built by this repository's workflow
+```
+
+Until the executable is Authenticode-signed, Windows SmartScreen may show an "Unknown publisher" warning.
 
 Uninstall with `choco uninstall acapilot -y`; your Azure CLI login and config file are kept.
 
@@ -218,10 +230,11 @@ acapilot opens on the **Apps** screen. A typical session:
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
 | `o` / `u` | Open in the Azure portal / open the app's URL |
 | `T` | Stop a running app / start a stopped one (confirms first) |
-| `:` | Command bar: `start <app>`, `stop <app>`, `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `all` (Tab completes) |
+| `:` | Command bar: `start <app>`, `stop <app>`, `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `unpinned`, `all` (Tab completes) |
 | `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` / `Home` | Move down / up, half page, last / first row |
 | `n` | Recent notifications |
 | `z` | Focus mode: hide the header and preview |
+| `!` after a TAG | The image uses `:latest` or no tag, so a restart can pull different code; `:unpinned` lists these apps |
 | `r` | Refresh now |
 | `U` | Check for a new version, or install the one found |
 | `L` / `K` | Sign in / sign out |
@@ -236,7 +249,8 @@ each with its evidence, a **confidence** and what to try next.
 
 It recognises, among others: images that cannot be pulled, containers out of memory, Key Vault secrets that cannot
 be read, apps not listening on the ingress target port, failing health probes, crash loops, missing capacity or
-quota, and probes pointing at a different port than ingress. On this screen `l` opens the logs of the culprit
+quota, probes pointing at a different port than ingress, and images that are not pinned (`:latest` or no tag;
+shown as information, not a failure). On this screen `l` opens the logs of the culprit
 container, `y` copies the report for a ticket or chat, and `r` checks again. Secret values are never shown.
 
 **Honest about live logs.** Live log tails only reach back a few hundred lines per replica, so:
@@ -373,10 +387,13 @@ src/acapilot/
   logs.py         timestamp normalisation and log styling
   updates.py      update check and Chocolatey upgrade hand-off
   terminal.py     shell hand-off and clipboard
+  imagepin.py     is an image pinned? (:latest / no tag vs a version tag or digest)
+  doctor.py       acapilot doctor checks, including install-folder permissions on Windows
   mock.py         offline sample data for --mock and tests
   viewstate.py    remembered list view (~/.acapilot/view-state.json)
   ui/             Textual screens: apps, detail, describe, diagnose, compare, logs, header/footer, dialogs
-scripts/          install.ps1, packaging, release zip, version bump, install test
+scripts/          install.ps1, packaging, release zip, version bump, install test, lock-deps.sh
+requirements/     hash-locked build and security-tool dependencies (build.txt, tools.txt) and their .in sources
 .github/workflows ci.yml, version-on-main.yml, release.yml
 tests/            unit tests and offline UI tests
 ```
@@ -524,22 +541,28 @@ flowchart LR
     B["work on a branch"] --> PR["pull request<br/>CI: tests on Windows + Linux,<br/>package + install test"]
     PR --> M["merge to main"]
     M --> V["version-on-main<br/>bump version, move CHANGELOG<br/>notes, tag vX.Y.Z"]
-    V --> R["release<br/>build acapilot.exe, .nupkg, zip,<br/>test Chocolatey install"]
-    R --> GH["GitHub Release<br/>acapilot-X.Y.Z-windows.zip + .sha256"]
-    R --> PKG["GitHub Packages<br/>(+ internal feed if set)"]
+    V --> R["release: build (read-only)<br/>tag on main? tests, exe, .nupkg, zip,<br/>SBOM, Chocolatey install test"]
+    R --> P["release: publish (no repo code)<br/>sign provenance + SBOM attestation"]
+    P --> GH["GitHub Release<br/>zip + .sha256 + SBOM"]
+    P --> PKG["GitHub Packages<br/>(+ internal feed if set)"]
 ```
 
 On every merge to `main`, the `version-on-main` workflow picks the next version (`scripts/next_version.py`), moves
 the **Unreleased** notes in [CHANGELOG.md](CHANGELOG.md) under it, commits, tags `vX.Y.Z` and starts the `release`
-workflow, which builds and tests the Windows executable, packages it, installs it with Chocolatey on a clean Windows
-runner, and only then publishes the release.
+workflow. Its **build** job checks the tag is on `main`, tests, builds the Windows executable from hash-locked
+dependencies (`requirements/build.txt`), packages it, writes the SBOM and installs it with Chocolatey on a clean
+Windows runner, all with a read-only token. Only then does the separate **publish** job, which runs no repository
+code, sign build provenance, attach the SBOM and publish the release. The version job reads the title of the merge
+that started it (not the newest commit on `main`), so two quick merges cannot mix up `[minor]`. Merging a Dependabot
+update does not cut a release; its change ships with the next one. Every GitHub Action is pinned to a commit SHA.
 
 ## Daily maintenance
 
 GitHub Dependabot checks Python dependencies and GitHub Actions every day at 09:00 IST. Compatible Python
 minor/patch updates are grouped into reviewable pull requests; major updates remain separate. The CI workflow also
 runs the supported Python and operating-system test matrix daily against `main`, in addition to running on pushes
-and pull requests. Updates are not auto-merged: review the Dependabot pull request and passing CI before merging.
+and pull requests, and a nightly `pip-audit` scan of the locked dependencies (it never blocks pull requests).
+After changing dependencies, run `scripts/lock-deps.sh` (needs `pip install uv`) and commit `requirements/*.txt`. Updates are not auto-merged: review the Dependabot pull request and passing CI before merging.
 
 ## Contributing
 
@@ -569,7 +592,8 @@ for a shell, and permission to list secrets to see secret values. Azure RBAC is 
 Environments whose names contain `prd`, `prod` or `production` are read-only by default, every action asks for
 confirmation, and secret values stay masked until you reveal one (`show_secrets = false` turns revealing off).
 
-See [SECURITY.md](SECURITY.md) for what acapilot stores on disk, what it masks, and how to report a vulnerability.
+See [SECURITY.md](SECURITY.md) for what acapilot stores on disk, what it masks, how releases are built and verified,
+how install folders are locked on shared machines, and how to report a vulnerability.
 
 ## License
 
