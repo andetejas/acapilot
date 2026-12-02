@@ -359,7 +359,7 @@ class AppScreen(OperationFlows, K9sScreen):
         self.app.push_screen(DescribeScreen(self.target, rev))
 
     def action_restart(self) -> None:
-        if not self.app.guard(self.target.env, "restarting a revision"):
+        if not self.app.guard(self.target.env, "restarting a revision", resource=self.target.id):
             return
         if self.refuse_if_busy(self.target.id, self.target.name):
             return

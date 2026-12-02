@@ -185,6 +185,7 @@ acapilot reuses your Azure CLI login; it stores no passwords or tokens. Install 
 ```powershell
 az --version          # check the Azure CLI is installed
 acapilot doctor       # check that everything acapilot needs is in place
+acapilot audit --since 7d  # review recent local action metadata
 acapilot --login      # sign in (runs az login), then exit
 acapilot              # start
 acapilot --mock       # try it with offline sample data, no Azure needed
@@ -201,6 +202,20 @@ checks, changes nothing, and exits with code 1 when a required fix is needed. It
 ## Use the app
 
 The Apps screen opens first. A typical workflow:
+
+The **Team policy** check reports the policy source and effective restrictions without printing policy contents.
+`acapilot` reads `~/.acapilot/team-policy.toml` (or `team_policy` in config / `ACAPILOT_POLICY`; the older
+`ACAPILOT_TEAM_POLICY` name is also accepted); an explicitly configured but invalid
+or unavailable policy disables mutations while read-only browsing remains available.
+
+### Local action audit
+
+`acapilot audit --since 7d` prints local action metadata; `:audit` opens the same recent history in the TUI.
+The append-only-by-convention JSONL file is `~/.acapilot/audit.jsonl` (`ACAPILOT_AUDIT_PATH` can redirect it).
+It records UTC time, the signed-in actor when available, resource/action, changed field names, policy decision, and
+outcome—not values, shell arguments, tokens, or environment contents. This local file is not tamper-proof and is not a compliance-integrity record.
+Azure Activity Log is complementary; Azure RBAC and Azure Policy remain the server-side authorization controls.
+
 
 1. Press `g` to choose subscriptions, then `e` or `1`–`9` to choose an environment (`0` means all).
 2. Press `/` to search, `f` to filter by status/environment type/region, or `p` to show only problems.

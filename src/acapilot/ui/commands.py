@@ -20,6 +20,7 @@ ALIASES = {
     "start": (),
     "stop": (),
     "unpinned": ("latest",),
+    "audit": (),
 }
 APP_VERBS = ("logs", "why", "metrics", "describe", "compare", "start", "stop")
 POWER_VERBS = ("start", "stop")   # parse() keeps which one was typed: ':start x' never stops x

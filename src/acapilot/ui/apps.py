@@ -867,7 +867,7 @@ class AppsScreen(OperationFlows, K9sScreen):
 
     def action_restart(self) -> None:
         target = self._selected()
-        if not target or not self.app.guard(target.env, "restarting a revision"):
+        if not target or not self.app.guard(target.env, "restarting a revision", resource=target.id):
             return
         if self.refuse_if_busy(target.id, target.name):
             return
@@ -1124,7 +1124,7 @@ class AppsScreen(OperationFlows, K9sScreen):
     def action_command(self) -> None:
         self.command_mode = True
         box = self.query_one("#filter", Input)
-        box.placeholder = ("logs|why|metrics|describe|compare <app> · env <x> · sub <x> · problems · all · help · quit"
+        box.placeholder = ("logs|why|metrics|describe|compare <app> · env <x> · sub <x> · audit · problems · all · "
                            "   (tab completes, enter runs, esc cancels)")
         box.suggester = CommandSuggester(self._command_names)
         box.value = ""
@@ -1146,6 +1146,9 @@ class AppsScreen(OperationFlows, K9sScreen):
             self.app.exit()
         elif verb == "help":
             self.action_help()
+        elif verb == "audit":
+            from .audit import AuditScreen
+            self.app.push_screen(AuditScreen())
         elif verb == "all":
             self.env_choice = ""
             self.status_filter = self.type_filter = self.region_filter = ""
