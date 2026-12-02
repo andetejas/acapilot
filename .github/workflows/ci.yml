@@ -17,6 +17,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  hygiene:
+    # Commits in a pull request must not carry assistant or bot signatures or a non-noreply email. The squash commit
+    # on main is built from these messages, so this keeps main clean. Dependabot's own commits are not checked
+    # (their messages quote upstream release notes).
+    if: ${{ github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check commit messages and author emails
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/check-signatures.sh range "$BASE..$HEAD"
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Blocks assistant/bot signatures in the message and a non-noreply author email before the commit exists.
+# Enable once per clone:  git config core.hooksPath .githooks   (or run scripts/install-hooks.sh / .ps1)
+root=$(git rev-parse --show-toplevel)
+sh "$root/scripts/check-signatures.sh" message "$1" || exit 1
+email=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
+case "$email" in
+    *@users.noreply.github.com) ;;
+    *)
+        echo "error: your git email is '$email'. Use your GitHub noreply address:" >&2
+        echo "  git config user.email \"<id>+<username>@users.noreply.github.com\"" >&2
+        echo "  (GitHub > Settings > Emails shows it; keep 'Block command line pushes that expose my email' on)" >&2
+        exit 1
+        ;;
+esac
