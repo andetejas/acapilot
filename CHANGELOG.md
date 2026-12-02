@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- README badges for CodeQL and the OpenSSF Scorecard.
+
 ## 0.1.24
 
 - Automated release from merged main changes.
