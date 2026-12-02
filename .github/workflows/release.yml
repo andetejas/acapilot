@@ -1,5 +1,12 @@
 name: Release
 
+# Two jobs, so the code being built never runs next to a token that can publish:
+#   build   - read-only token: checks the tag is on main, tests, builds the exe, NuGet package, zip and SBOM from
+#             hash-locked dependencies, and hands the files over as a workflow artifact.
+#   publish - write token: runs no repository code (no checkout). It signs the files with GitHub build provenance,
+#             attaches the SBOM attestation, pushes the package to the feeds and creates the GitHub Release.
+# Every action is pinned to a full commit SHA (the comment shows the version); Dependabot keeps the pins current.
+
 on:
   push:
     tags:
@@ -7,77 +14,179 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write   # publish the .nupkg to the repository's GitHub Packages feed
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0              # all branches, to prove the tag is on main
+          persist-credentials: false  # nothing later in this job can push
+
+      - name: Check the tag is a release tag on main
+        id: version
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if ($env:REF_TYPE -ne 'tag' -or $env:REF_NAME -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Releases are built from a vX.Y.Z tag only (got $env:REF_TYPE '$env:REF_NAME'). Run this workflow with a tag selected."
+          }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Tag $env:REF_NAME is not on main; refusing to release it." }
+          $version = $env:REF_NAME.TrimStart('v')
+          $code = [regex]::Match((Get-Content -Raw src/acapilot/__init__.py), '__version__\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($code -ne $version) { throw "Tag $env:REF_NAME does not match __version__ $code." }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Test
+        # Same pins as CI. The tests already passed on main; a one-off slow-runner timing miss must not block a
+        # release, so a failed test is retried twice before the job fails.
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" pyinstaller
+          python -m venv .test-venv
+          .test-venv\Scripts\python -m pip install -e ".[dev]" -c constraints-test.txt
+          .test-venv\Scripts\python -m pytest -n 4 --dist worksteal --timeout=180 --reruns 2 --reruns-delay 2
 
-      - name: Test
-        # The same tests already passed on main in CI; a one-off slow-runner timing miss must not block a release,
-        # so a failed test is retried twice before the job fails.
-        run: python -m pytest -n 4 --dist load --reruns 2 --reruns-delay 2
+      - name: Install build dependencies (hash-locked)
+        # requirements/build.txt pins every package (app dependencies, PyInstaller, hatchling) with SHA-256 hashes:
+        # pip refuses anything that does not match. Regenerate with scripts/lock-deps.sh.
+        shell: pwsh
+        run: |
+          python -m venv .build-venv
+          .build-venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements/build.txt
+          .build-venv\Scripts\python -m pip install --no-deps --no-build-isolation .
+          .build-venv\Scripts\python -m pip check
 
       - name: Build executable
         shell: pwsh
-        run: pyinstaller acapilot.spec --noconfirm --clean
+        run: .build-venv\Scripts\pyinstaller acapilot.spec --noconfirm --clean
 
       - name: Smoke test executable
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $expected = $env:RELEASE_VERSION.TrimStart('v')
           $actual = (& .\dist\acapilot.exe --version).Trim()
-          if ($actual -notmatch [regex]::Escape($expected)) {
-            throw "Executable version '$actual' does not match release version '$expected'."
+          if ($actual -notmatch [regex]::Escape($env:VERSION)) {
+            throw "Executable version '$actual' does not match release version '$env:VERSION'."
           }
           Write-Host $actual
 
       - name: Install NuGet
-        uses: NuGet/setup-nuget@v3
+        uses: NuGet/setup-nuget@b26b823c478ee115be5c9403e62c90b0bf943843 # v3.1.0
 
-      - name: Build NuGet package
+      - name: Build NuGet package and release zip
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $version = $env:RELEASE_VERSION.TrimStart('v')
-          .\scripts\package-nuget.ps1 -Version $version
-
-      - name: Build release zip
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ github.ref_name }}
-        run: .\scripts\package-release.ps1 -Version $env:RELEASE_VERSION.TrimStart('v')
+          .\scripts\package-nuget.ps1 -Version $env:VERSION
+          .\scripts\package-release.ps1 -Version $env:VERSION
 
       - name: Install smoke test (real Chocolatey install from the zip)
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
-        run: .\scripts\test-install.ps1 -Version $env:RELEASE_VERSION.TrimStart('v')
+          VERSION: ${{ steps.version.outputs.version }}
+        run: .\scripts\test-install.ps1 -Version $env:VERSION
+
+      - name: Software bill of materials (CycloneDX)
+        # Lists every Python package inside the executable, with versions and licences. Generated from the build
+        # environment by a separate, also hash-locked tool environment, so the SBOM tool is not listed itself.
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m venv .tools-venv
+          .tools-venv\Scripts\python -m pip install --require-hashes -r requirements/tools.txt
+          .tools-venv\Scripts\cyclonedx-py environment --of JSON --output-reproducible `
+            -o "artifacts\acapilot-$env:VERSION-sbom.cdx.json" .build-venv\Scripts\python.exe
+          if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed." }
+
+      - name: Collect release files
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item dist\acapilot.exe "release\acapilot.exe"
+          Copy-Item "artifacts\acapilot.$env:VERSION.nupkg", "artifacts\acapilot-$env:VERSION-windows.zip",
+                    "artifacts\acapilot-$env:VERSION-windows.zip.sha256", "artifacts\acapilot-$env:VERSION-sbom.cdx.json" release\
+          Get-ChildItem release | Format-Table Name, Length | Out-String | Write-Host
+
+      - name: Hand the files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: windows-latest   # the Chocolatey check needs Windows
+    timeout-minutes: 30
+    permissions:
+      contents: write      # create the GitHub Release
+      packages: write      # publish the .nupkg to the repository's GitHub Packages feed
+      id-token: write      # sign the build provenance (Sigstore, keyless)
+      attestations: write  # store the attestations
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      # No checkout: this job only works on the files the build job produced.
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+
+      - name: Sign build provenance (exe, zip, package)
+        # Artifact attestations are free for public repositories; private ones need GitHub Enterprise Cloud.
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/acapilot.exe
+            release/acapilot-*-windows.zip
+            release/acapilot.*.nupkg
+
+      - name: Attest the SBOM (exe, zip, package)
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            release/acapilot.exe
+            release/acapilot-*-windows.zip
+            release/acapilot.*.nupkg
+          sbom-path: release/acapilot-${{ needs.build.outputs.version }}-sbom.cdx.json
+
+      - name: Install NuGet
+        uses: NuGet/setup-nuget@b26b823c478ee115be5c9403e62c90b0bf943843 # v3.1.0
 
       - name: Publish to internal Chocolatey feed (optional)
         # Set repository secrets INTERNAL_FEED_URL (the feed's NuGet push URL) and INTERNAL_FEED_API_KEY to
         # enable. Without them this step only logs that it was skipped, so releases keep working.
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
           INTERNAL_FEED_URL: ${{ secrets.INTERNAL_FEED_URL }}
           INTERNAL_FEED_API_KEY: ${{ secrets.INTERNAL_FEED_API_KEY }}
         run: |
@@ -90,8 +199,7 @@ jobs:
           if ($env:INTERNAL_FEED_URL -match '(^|[/.@])(chocolatey\.org|nuget\.org)([/:]|$)') {
             throw "INTERNAL_FEED_URL points at a public repository ($env:INTERNAL_FEED_URL). acapilot is not published to public package galleries."
           }
-          $version = $env:RELEASE_VERSION.TrimStart('v')
-          $package = "artifacts\acapilot.$version.nupkg"
+          $package = "release\acapilot.$env:VERSION.nupkg"
           nuget push $package -Source $env:INTERNAL_FEED_URL -ApiKey $env:INTERNAL_FEED_API_KEY -NonInteractive
           if ($LASTEXITCODE -ne 0) { throw "Pushing $package to the internal feed failed." }
 
@@ -100,26 +208,23 @@ jobs:
         continue-on-error: true
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
           OWNER: ${{ github.repository_owner }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = $env:RELEASE_VERSION.TrimStart('v')
           $feed = "https://nuget.pkg.github.com/$env:OWNER/index.json"
-          dotnet nuget push "artifacts\acapilot.$version.nupkg" --source $feed --api-key $env:GITHUB_TOKEN --skip-duplicate
+          dotnet nuget push "release\acapilot.$env:VERSION.nupkg" --source $feed --api-key $env:GITHUB_TOKEN --skip-duplicate
           if ($LASTEXITCODE -ne 0) { throw "Publishing to GitHub Packages failed (exit code $LASTEXITCODE)." }
-          "Published acapilot $version to $feed" >> $env:GITHUB_STEP_SUMMARY
+          "Published acapilot $env:VERSION to $feed" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Check Chocolatey can install from GitHub Packages (informational)
         if: steps.ghpackages.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
           OWNER: ${{ github.repository_owner }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = $env:RELEASE_VERSION.TrimStart('v')
+          $version = $env:VERSION
           $feed = "https://nuget.pkg.github.com/$env:OWNER/index.json"
           $found = ''
           foreach ($attempt in 1..6) {
@@ -139,16 +244,22 @@ jobs:
           "Chocolatey search and install from GitHub Packages work for acapilot $version." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           generate_release_notes: false
           body: |
             Download `acapilot-<version>-windows.zip`, extract it and run `install.ps1`; it asks where to
             keep acapilot packages and sets up upgrades with the U key. See INSTALL.txt in the zip.
-            `.sha256` holds the checksum of the zip.
 
-            See [CHANGELOG.md](https://github.com/andetejas/acapilot/blob/main/CHANGELOG.md)
+            **Verify the download**
+            - `.sha256` holds the checksum of the zip.
+            - The zip, the package and `acapilot.exe` carry signed GitHub build provenance (public repository):
+              `gh attestation verify acapilot-<version>-windows.zip -R ${{ github.repository }}`
+            - `acapilot-<version>-sbom.cdx.json` lists every component inside the executable (CycloneDX).
+
+            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
             for user-facing changes. The assets are built from the tagged commit on `main`.
           files: |
-            artifacts/acapilot-*-windows.zip
-            artifacts/acapilot-*-windows.zip.sha256
+            release/acapilot-*-windows.zip
+            release/acapilot-*-windows.zip.sha256
+            release/acapilot-*-sbom.cdx.json

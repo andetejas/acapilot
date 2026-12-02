@@ -62,7 +62,49 @@ are hidden until you reveal them, and revealing is blocked in read-only environm
 
 ## Supply chain
 
-- Releases are built by GitHub Actions from the tagged commit, smoke-tested with a real Chocolatey install, and
-  published with a `.sha256` checksum. Verify with `Get-FileHash .\acapilot-X.Y.Z-windows.zip`.
-- The executable is **not code-signed yet**, so Windows SmartScreen may warn about an unknown publisher.
-- Dependencies and GitHub Actions are kept current by Dependabot; CI runs daily.
+How a release is built, and how you can check that the file you downloaded is the one GitHub built:
+
+- **Built from main only.** A release is built from a `vX.Y.Z` tag, and the release workflow refuses a tag that is
+  not on `main` or whose version does not match the code.
+- **Build and publish are separate jobs.** The build job (tests, `acapilot.exe`, the Chocolatey package, the zip,
+  the SBOM) runs with a **read-only** token and does not keep git credentials. The publish job, which holds the
+  write token, runs **no repository code**: it only signs, uploads and publishes the files the build job made.
+- **Pinned and locked.** Every GitHub Action is pinned to a full commit SHA. Everything that goes into the
+  executable is installed from `requirements/build.txt`, where each package has a SHA-256 hash; pip refuses any
+  file that does not match. Regenerate with `scripts/lock-deps.sh`.
+- **Signed provenance.** `acapilot.exe`, the zip and the `.nupkg` carry a GitHub build-provenance attestation
+  (Sigstore, keyless) when the repository is public. It proves which workflow, commit and repository built them:
+
+  ```powershell
+  gh attestation verify .\acapilot-X.Y.Z-windows.zip -R andetejas/acapilot
+  gh attestation verify "$env:ProgramData\acapilot\acapilot.exe" -R andetejas/acapilot
+  ```
+
+  Every release also has a `.sha256` checksum (`Get-FileHash .\acapilot-X.Y.Z-windows.zip`).
+- **SBOM.** `acapilot-X.Y.Z-sbom.cdx.json` (CycloneDX) lists every Python package inside the executable with its
+  version and licence, and is attested against the same files.
+- **Vulnerability scan.** A nightly CI job runs `pip-audit` on the locked dependencies. It does not block pull
+  requests; a red nightly run means a dependency needs a bump.
+- The executable is **not Authenticode code-signed yet**, so Windows SmartScreen may warn about an unknown
+  publisher. Provenance above is the way to verify it until then.
+- Dependencies and GitHub Actions are kept current by Dependabot; CI runs daily. Merging a Dependabot update does
+  not cut a release on its own.
+
+## Install folders (shared machines)
+
+On a shared machine such as an Azure Virtual Desktop host, anything a standard user can write to and an
+administrator later runs is a way to gain administrator rights. acapilot's installers therefore lock their folders:
+
+| Folder | Who can change it | Why |
+|---|---|---|
+| `C:\ProgramData\acapilot` (Chocolatey install, on the machine `PATH`) | Administrators and SYSTEM; Users read and run only | New folders under ProgramData let any user add files; a planted DLL or exe would run as whoever starts acapilot |
+| The package folder chosen in `install.ps1` (default `C:\packages\acapilot`, a priority-1 Chocolatey source) | Administrators and SYSTEM; Users read only | A planted `acapilot.X.Y.Z.nupkg` would be installed by the next administrator who upgrades |
+| `%LOCALAPPDATA%\Programs\acapilot` (portable install) | That user only | Per-user, already private |
+
+`install.ps1` applies this with `icacls` (by SID, so it works in every Windows language); pass
+`-KeepFolderPermissions` to leave an existing folder as it is. For a **network share**, ask the share owner to allow
+write access to administrators only. `acapilot doctor` checks both folders and warns when Everyone, Users,
+Authenticated Users or Domain Users can write to them.
+
+Inside acapilot, the app list marks images that use `:latest` or no tag with `!` and `:unpinned` lists them: such an
+app can run different code after a restart or scale-out without anyone deploying.

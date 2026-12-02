@@ -169,3 +169,14 @@ def test_release_pipeline_end_to_end(tmp_path):
     assert any(c.startswith("upgrade acapilot -y") and "--version=1.2.3" in c for c in calls)
     from acapilot.config import load
     assert load(str(tmp_path / "home" / ".acapilot" / "config.toml")).update_source == str(packages)
+
+
+def test_install_script_skips_icacls_off_windows():
+    """install.ps1 restricts the package folder with icacls (Windows only). The end-to-end test above runs the script
+    under pwsh on Linux, where icacls does not exist, so the helper must return before calling it there."""
+    text = (ROOT / "scripts" / "install.ps1").read_text(encoding="utf-8")
+    body = text.split("function Protect-Folder", 1)[1].split("\nfunction ", 1)[0]
+    assert "Test-WindowsHost" in body and "icacls" in body
+    # the first mention of icacls is a comment; the call is the line that starts with "& icacls"
+    assert body.index("if (-not (Test-WindowsHost))") < body.index("& icacls"), "check for Windows before icacls"
+    assert "-ne 'Core') -or [bool]$IsWindows" in text   # Windows PowerShell 5.1 has no $IsWindows

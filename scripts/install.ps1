@@ -31,7 +31,9 @@ param(
     # Install the exe without Chocolatey (no automatic upgrades).
     [switch]$Portable,
     # Chocolatey source name to register.
-    [string]$SourceName = 'acapilot-local'
+    [string]$SourceName = 'acapilot-local',
+    # Leave the package folder's permissions as they are (by default only administrators may change it).
+    [switch]$KeepFolderPermissions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +51,26 @@ function Test-Admin {
 function Test-SafeFolder([string]$path) {
     # Same rule as acapilot's update_source: no quotes or shell characters, and not an option.
     return ($path -match '^[\w.:/\\@%+~=?&# -]+$') -and -not $path.StartsWith('-')
+}
+
+function Test-WindowsHost {
+    # Windows PowerShell 5.1 has no $IsWindows (it only exists on Windows); PowerShell 7 sets it.
+    return ($PSVersionTable.PSEdition -ne 'Core') -or [bool]$IsWindows
+}
+
+function Protect-Folder([string]$path) {
+    # The package folder is a priority-1 Chocolatey source that administrators install from. If standard users
+    # could write to it (the default for new folders under C:\), one of them could plant a package that an admin
+    # later installs. Administrators and SYSTEM: full control; Users: read and run only. SIDs, so it works in
+    # every Windows language. icacls exists only on Windows (the install test runs this script on Linux too).
+    if (-not (Test-WindowsHost)) { return }
+    if ($path -match '^\\\\') {
+        Write-Host "Network share: make sure only administrators can write to $path (ask the share owner)." -ForegroundColor Yellow
+        return
+    }
+    & icacls $path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not restrict $path (exit code $LASTEXITCODE)." }
+    Write-Host "Restricted ${path}: administrators can change it, other users can only read it."
 }
 
 function Get-Package {
@@ -183,6 +205,7 @@ if (-not (Test-Admin)) {
     $folder = Read-PackageDir
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"",
                  '-PackageDir', "`"$folder`"", '-SourceName', $SourceName, '-Yes')
+    if ($KeepFolderPermissions) { $argList += '-KeepFolderPermissions' }
     $process = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru
     if ($process.ExitCode -eq 0) {
         # config.toml belongs to the person who ran the script, not the elevated account.
@@ -195,6 +218,7 @@ $folder = Read-PackageDir
 
 Write-Step "Package folder: $folder"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
+if (-not $KeepFolderPermissions) { Protect-Folder $folder }
 # Versions restarted at 0.1.0. Packages from the retired 0.5-0.9 builds, and the withdrawn 1.0.0, would look
 # "newer" to Chocolatey, so move them into a subfolder (nothing is deleted) where they are no longer part of the source.
 $retired = @(Get-ChildItem -LiteralPath $folder -Filter 'acapilot.*.nupkg' -File |

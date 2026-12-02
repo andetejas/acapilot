@@ -12,3 +12,4 @@ artifacts/
 .nuget-staging/
 .release-staging/
 .coverage
+snapshot_report.html
