@@ -117,9 +117,14 @@ jobs:
         run: |
           python -m venv .tools-venv
           .tools-venv\Scripts\python -m pip install --require-hashes -r requirements/tools.txt
-          .tools-venv\Scripts\cyclonedx-py environment --of JSON --output-reproducible `
+          # No --output-reproducible: it drops the serialNumber, and the attestation step rejects an SBOM without one.
+          .tools-venv\Scripts\cyclonedx-py environment --of JSON `
             -o "artifacts\acapilot-$env:VERSION-sbom.cdx.json" .build-venv\Scripts\python.exe
           if ($LASTEXITCODE -ne 0) { throw "SBOM generation failed." }
+          # Fail here, in the read-only build job, not later in publish: the fields the attestation step needs.
+          $env:SBOM = "artifacts\acapilot-$env:VERSION-sbom.cdx.json"
+          python -c "import json,os,sys; d=json.load(open(os.environ['SBOM'], encoding='utf-8')); missing=[k for k in ('bomFormat','serialNumber','specVersion') if not d.get(k)]; sys.exit('SBOM lacks '+', '.join(missing)) if missing else print('SBOM ok:', d['specVersion'], len(d.get('components', [])), 'components')"
+          if ($LASTEXITCODE -ne 0) { throw "The SBOM is not valid for attestation." }
 
       - name: Collect release files
         shell: pwsh
@@ -171,7 +176,7 @@ jobs:
 
       - name: Attest the SBOM (exe, zip, package)
         if: ${{ !github.event.repository.private }}
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
         with:
           subject-path: |
             release/acapilot.exe

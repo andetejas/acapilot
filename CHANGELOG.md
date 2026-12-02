@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Release fix:** the SBOM attestation failed ("Unsupported SBOM format") because the SBOM was generated without its
+  serial number. It now keeps it, the build job checks the required fields before publishing, and the deprecated
+  `attest-sbom` action is replaced by `actions/attest`.
+
 ## 0.1.22
 
 - **Verify what you download:** every release now has an SBOM (`acapilot-X.Y.Z-sbom.cdx.json`, CycloneDX) and, while

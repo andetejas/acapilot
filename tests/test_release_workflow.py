@@ -43,7 +43,7 @@ def test_release_builds_read_only_and_publishes_without_repository_code():
         assert grant in publish
     assert "actions/checkout" not in publish, "publish must not run repository code"
     assert not re.search(r"\.\\scripts|scripts/|pip install", publish), "publish must not run repository scripts"
-    assert "actions/attest-build-provenance@" in publish and "actions/attest-sbom@" in publish
+    assert "actions/attest-build-provenance@" in publish and "actions/attest@" in publish and "sbom-path:" in publish
     assert "persist-credentials: false" in build and "fetch-depth: 0" in build
     assert "merge-base --is-ancestor HEAD origin/main" in build
     assert "--require-hashes" in build and "sbom.cdx.json" in build
@@ -68,3 +68,11 @@ def test_lock_files_are_fully_hashed_and_match_the_test_pins():
     constraints = dict(re.findall(r"^([A-Za-z0-9_.-]+)==(\S+)", (ROOT / "constraints-test.txt").read_text(), re.M))
     for package in ("textual", "rich"):   # what the snapshots were drawn with must be what ships
         assert pins[package] == constraints[package], f"{package}: build.txt and constraints-test.txt differ"
+
+
+def test_sbom_keeps_its_serial_number_for_the_attestation():
+    """actions/attest rejects a CycloneDX file without serialNumber, which --output-reproducible removes."""
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    commands = [line for line in text.splitlines() if "cyclonedx-py" in line and not line.lstrip().startswith("#")]
+    assert commands and not any("--output-reproducible" in line for line in commands)
+    assert "serialNumber" in text   # the build job checks the field before the publish job needs it
