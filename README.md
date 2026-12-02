@@ -1,161 +1,186 @@
-# acapilot
-
 <p align="center">
-  <img src="assets/acapilot.svg" width="112" alt="ACAPILOT cloud and container mark">
+  <img src="assets/acapilot.svg" width="72" alt="acapilot cloud and container mark">
 </p>
 
-**A fast, keyboard-driven terminal UI for Azure Container Apps.** See every app across your subscriptions and
-environments at a glance, find out *why* an app is failing, stream its logs, inspect its configuration and open a
-shell in a container — without clicking through the Azure portal.
+<h1 align="center"><code>acapilot</code></h1>
 
-[![CI](https://github.com/andetejas/acapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/ci.yml)
-[![Release](https://github.com/andetejas/acapilot/actions/workflows/release.yml/badge.svg)](https://github.com/andetejas/acapilot/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/andetejas/acapilot)](https://github.com/andetejas/acapilot/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <strong>A keyboard-driven terminal cockpit for Azure Container Apps.</strong><br>
+  Find problems, inspect revisions, compare environments and follow logs without hopping through the portal.
+</p>
 
-If you know [k9s](https://k9scli.io) for Kubernetes, acapilot is the same idea for Azure Container Apps.
+<p align="center"><code>AZURE CONTAINER APPS · TERMINAL CONTROL DECK</code></p>
+
+<p align="center">
+  <a href="https://github.com/andetejas/acapilot/actions/workflows/ci.yml"><img src="https://github.com/andetejas/acapilot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/andetejas/acapilot/actions/workflows/release.yml"><img src="https://github.com/andetejas/acapilot/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
+  <a href="https://github.com/andetejas/acapilot/releases/latest"><img src="https://img.shields.io/github/v/release/andetejas/acapilot" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+</p>
 
 > acapilot is an independent open-source project. It is not made, endorsed or supported by Microsoft; "Azure" is a
 > trademark of Microsoft Corporation.
 
-## Contents
+If you know [k9s](https://k9scli.io) for Kubernetes, acapilot brings the same keyboard-first idea to Azure Container
+Apps. It is written in Python and uses [Textual](https://textual.textualize.io) and [Rich](https://rich.readthedocs.io)
+for its terminal UI.
 
-- [What it does](#what-it-does)
-- [Languages and technology](#languages-and-technology)
-- [Install (team members)](#install-team-members)
-- [Sign in and start](#sign-in-and-start)
-- [How to use it](#how-to-use-it)
-- [How it works](#how-it-works)
-- [Configuration](#configuration)
-- [Updating](#updating)
-- [Versioning and releases](#versioning-and-releases)
-- [Daily maintenance](#daily-maintenance)
-- [Contributing](#contributing)
-- [Troubleshooting](#troubleshooting)
-- [Permissions and safety](#permissions-and-safety)
-- [License](#license)
+## Try it in 30 seconds
+
+No Azure account or network access is needed to explore the interface:
+
+```console
+acapilot --mock
+```
+
+The mock mode uses offline sample data. Press `?` for the key map, `w` to inspect a failing app, `l` to open logs,
+and `q` to quit. To use your own Azure Container Apps, follow [Install](#install), sign in, and start acapilot.
+
+<p align="center">
+  <a href="#a-quick-tour">Tour</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#use-the-app">Use</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#permissions-and-safety">Safety</a> ·
+  <a href="#updating">Updates</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#development-and-releases">Contributing</a>
+</p>
+
+## A quick tour
+
+Each animation is a recording of the running Textual UI with offline mock data. The adjacent still image is available
+for readers who prefer not to view motion; the GIFs contain no real Azure resources, account identifiers, or secrets.
+
+### Find the cause, not just the status
+
+Select an app with a failed revision and press `w` to see evidence, confidence, and suggested next steps.
+
+<picture>
+  <source srcset="assets/demos/triage.png" media="(prefers-reduced-motion: reduce)">
+  <img src="assets/demos/triage.gif" alt="The acapilot app list opens a diagnosis showing a failed revision, port mismatch evidence, confidence, and next steps">
+</picture>
+
+[Open the still image](assets/demos/triage.png)
+
+### Follow and filter logs
+
+Press `l` to follow app and system events, then `e` to focus on errors.
+
+<picture>
+  <source srcset="assets/demos/logs.png" media="(prefers-reduced-motion: reduce)">
+  <img src="assets/demos/logs.gif" alt="The acapilot app list opens a live log view, then filters it to error lines">
+</picture>
+
+[Open the still image](assets/demos/logs.png)
+
+### Compare environments
+
+Press `c` on an app to compare its configuration across environments; differences are highlighted and secret values
+stay masked.
+
+<picture>
+  <source srcset="assets/demos/compare.png" media="(prefers-reduced-motion: reduce)">
+  <img src="assets/demos/compare.gif" alt="The acapilot app list selects a matching app in another environment and shows configuration differences">
+</picture>
+
+[Open the still image](assets/demos/compare.png)
+
+To update a demo, run `acapilot --mock`, record the interaction described above, and replace its GIF and matching final
+still in `assets/demos/`. These demos are separate from the static SVG regression snapshots; see
+[Development and releases](#development-and-releases) for the snapshot update command.
 
 ## What it does
 
-| Area | What you get |
+| Screen or action | What you can see or do |
 |---|---|
-| **App list** | Every container app in the selected subscriptions, with a status symbol (● UP, ◌ DEPLOYING, ▲ REV-FAIL, ✖ FAILED, …), image tag, replicas, region and deployment time. Search, filter by status / environment type / region, or show only problems. |
-| **Why is it failing?** (`w`) | A plain-language diagnosis built from revisions, replicas, Azure system events and the error output of all replicas, with evidence, a confidence level and next steps. Error counts always say which log window they cover. |
-| **Compare environments** (`c`) | The same app in two environments (DEV ↔ UAT) side by side: image, revisions and traffic, CPU/memory, scaling, environment variables, Key Vault references, probes, ingress and identity. Secret values are never read or shown. |
-| **Logs** (`l`) | App output and Azure system events in one stream, each line tagged **App/System** and **OUT/ERR/STS**, like the portal. Filter, pause, mark, copy and save. |
-| **Describe** (`d`) | Configuration of an app or revision in tabs, with secrets masked. |
-| **Revisions and replicas** (`Enter`) | Active and inactive revisions, traffic split, replicas and containers; restart a revision. |
-| **Shell** (`x`) | `az containerapp exec` into a container, in a new terminal tab or the current one. |
-| **Self-update** (`U`) | Checks the team's package folder or feed and upgrades with Chocolatey. |
+| **Apps** | Inventory across selected subscriptions, with status, image, replicas, region, deployment time and a preview. Search, filter, sort or show problem apps only. |
+| **Why?** (`w`) | Diagnosis from revisions, replicas, Azure events and recent container output, with evidence, confidence and next steps. |
+| **Compare** (`c`) | Side-by-side image, revision, resource, scaling, environment-variable, probe, ingress and identity differences. Secret values are never read for comparison. |
+| **Logs** (`l`) | App output and Azure system events in one stream. Filter, pause, mark, copy or save lines. |
+| **Describe** (`d`) | App and revision configuration in tabs, with secret values masked. |
+| **Details** (`Enter`) | Revisions, traffic, replicas and containers; restart a revision after confirmation. |
+| **Metrics** (`m`) | CPU, memory, requests, latency, replicas and restarts, plus recent activity-log changes. |
+| **Shell** (`x`) | Run `az containerapp exec` in a new terminal tab or the current terminal. |
 
-Everything is read-only unless you ask for an action, and production-like environments are read-only by default.
+Browsing is read-only. Actions require confirmation, and production-like environments are read-only by default.
+Azure RBAC remains the source of truth for access.
 
-## Languages and technology
+## Install
 
-acapilot is written in **Python** (3.10 or newer). The Windows installer and packaging scripts are **PowerShell**.
+### Windows (recommended)
 
-| Layer | Technology | Used for |
-|---|---|---|
-| Language | Python 3.10+ | The whole application |
-| Terminal UI | [Textual](https://textual.textualize.io) and [Rich](https://rich.readthedocs.io) | Screens, tables, keyboard bindings, colours |
-| Azure sign-in | [Azure CLI](https://learn.microsoft.com/cli/azure/) + [azure-identity](https://pypi.org/project/azure-identity/) (`AzureCliCredential`) | Reuses your `az login`; acapilot stores no passwords or tokens |
-| Azure data | [Azure Resource Graph](https://learn.microsoft.com/azure/governance/resource-graph/) and the [ARM REST API](https://learn.microsoft.com/rest/api/containerapps/) via `requests` | One query lists all apps; REST reads revisions, replicas, logs |
-| Config | TOML (`tomllib` / `tomli`) | `~/.acapilot/config.toml` |
-| Windows build | [PyInstaller](https://pyinstaller.org) | A single `acapilot.exe`, no Python needed on the user's machine |
-| Packaging | [Chocolatey](https://chocolatey.org) / NuGet `.nupkg`, PowerShell | Install, upgrade and uninstall on Windows |
-| Tests and lint | pytest, ruff | Unit tests and offline UI tests with sample data |
-| CI/CD | GitHub Actions | Tests on Windows and Linux, automatic versioning, build and release |
-
-## Install (team members)
-
-**Windows (recommended).** Each release publishes one download, `acapilot-X.Y.Z-windows.zip`, with a `.sha256`
-checksum. The zip holds the Chocolatey package (with `acapilot.exe` inside), `install.ps1` and `INSTALL.txt`.
-
-1. Download the zip from the [latest release](https://github.com/andetejas/acapilot/releases/latest) and extract it.
-2. In the extracted folder run:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
-   ```
-
-3. When asked **Where should acapilot packages be stored?** press Enter for `C:\packages\acapilot`, or give the
-   team's shared folder, for example `\\fileserver\tools\acapilot`. Approve the administrator (UAC) prompt.
-
-The installer copies the package into that folder, registers it as the Chocolatey source `acapilot-local`, installs
-acapilot into `C:\ProgramData\acapilot` (on `PATH`) and saves the folder as `update_source` in
-`~\.acapilot\config.toml`, so `U` looks there for new versions. Unattended:
-`.\install.ps1 -PackageDir \\fileserver\tools\acapilot -Yes`.
-
-Without Chocolatey the installer offers a **portable** install into `%LOCALAPPDATA%\Programs\acapilot`; portable
-copies are upgraded by running `install.ps1` from the next zip.
-
-The installer locks the package folder and `C:\ProgramData\acapilot` so only administrators can change them (other
-users can read and run). On a shared host this stops a standard user from planting a package or DLL that an
-administrator later runs. Add `-KeepFolderPermissions` to leave an existing folder as it is; see
-[SECURITY.md](SECURITY.md#install-folders-shared-machines).
-
-**Verify a download.** Every release carries a `.sha256` checksum, a signed GitHub build provenance for the zip,
-the package and `acapilot.exe`, and an SBOM (`acapilot-X.Y.Z-sbom.cdx.json`) listing every component inside:
+Download and extract the zip from [latest release](https://github.com/andetejas/acapilot/releases/latest). It contains
+the Chocolatey package, `install.ps1`, and `INSTALL.txt`. Run:
 
 ```powershell
-Get-FileHash .\acapilot-X.Y.Z-windows.zip                                  # compare with the .sha256 file
-gh attestation verify .\acapilot-X.Y.Z-windows.zip -R andetejas/acapilot   # built by this repository's workflow
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Until the executable is Authenticode-signed, Windows SmartScreen may show an "Unknown publisher" warning.
+When prompted for the package folder, press Enter to use `C:\packages\acapilot` or choose a shared folder; approve the
+administrator (UAC) prompt. The installer registers the package folder as the `acapilot-local` Chocolatey source,
+installs `acapilot.exe` under `C:\ProgramData\acapilot` on `PATH`, and saves the update source in
+`~\.acapilot\config.toml` for the `U` upgrade command.
 
-Uninstall with `choco uninstall acapilot -y`; your Azure CLI login and config file are kept.
+The package and install folders are locked so only administrators can change them while other users can still run the
+tool. This helps prevent package or DLL planting on shared machines. See
+[SECURITY.md](SECURITY.md#install-folders-shared-machines); `-KeepFolderPermissions` leaves an existing folder's
+permissions unchanged.
 
-**macOS, Linux or WSL** (runs from source):
+**Portable per-user install (no admin):** run `install.ps1 -Portable` from the extracted release zip. It copies the
+executable to `%LOCALAPPDATA%\Programs\acapilot` and adds that folder to your user `PATH`. Without Chocolatey, a
+non-admin run also offers this option. To upgrade, run `install.ps1 -Portable` from the next release zip; if Windows
+says the executable is in use, close acapilot and retry. A failed replacement leaves the existing copy intact.
+
+**Verify a release:** every zip has a `.sha256` checksum, signed GitHub build provenance, and an SBOM. Compare the
+download with the checksum file and verify the attestation:
+
+```powershell
+Get-FileHash .\acapilot-X.Y.Z-windows.zip
+gh attestation verify .\acapilot-X.Y.Z-windows.zip -R andetejas/acapilot
+```
+
+Until Authenticode signing is available, Windows SmartScreen may show an "Unknown publisher" warning.
+
+Uninstall with `choco uninstall acapilot -y`; your Azure CLI login and config are kept.
+
+### Windows without administrator rights
+
+1. Install the Azure CLI for your user: download its [ZIP package](https://aka.ms/installazurecliwindowszipx64), extract
+   it (for example under `%LOCALAPPDATA%\Programs\azure-cli`), add its `bin` folder to your user `PATH`, then check
+   `az --version` in a new terminal.
+2. Run `install.ps1 -Portable` from the acapilot release zip.
+3. In a new terminal, run `acapilot doctor`, `acapilot --login`, then `acapilot`.
+
+If script execution is blocked, rename the `.nupkg` to `.zip`, extract it, copy `tools\acapilot.exe` into
+`%LOCALAPPDATA%\Programs\acapilot`, and add that folder to your user `PATH`. If AppLocker or Defender Application
+Control blocks executables in your profile, ask IT to allow the program or use the Python install where permitted.
+
+### macOS, Linux or WSL
+
+Python 3.10 or later is required:
 
 ```bash
 python3 -m pip install "git+https://github.com/andetejas/acapilot.git"
 acapilot
 ```
 
-### No administrator rights (Azure Virtual Desktop, locked-down laptops)
+### Shared team folder
 
-acapilot runs fine for your user alone; nothing needs admin rights:
+For a small team without a package server, a release owner can copy each release to a shared folder, for example
+`\\fileserver\tools\acapilot`. Each teammate runs the installer once with that folder as the package source. After
+that, teammates see the update badge when a new package appears and press `U` to upgrade. Unattended install:
 
-1. **Azure CLI without admin:** download the ZIP package from <https://aka.ms/installazurecliwindowszipx64>,
-   extract it (for example to `%LOCALAPPDATA%\Programs\azure-cli`) and add its `bin` folder to your *user*
-   PATH: Start → "Edit environment variables **for your account**" → Path → New. Open a new terminal and check
-   `az --version`.
-2. **acapilot for your user:** in the extracted release zip run
+```powershell
+.\install.ps1 -PackageDir \\fileserver\tools\acapilot -Yes
+```
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Portable
-   ```
-
-   It copies `acapilot.exe` to `%LOCALAPPDATA%\Programs\acapilot` and adds that folder to your user PATH.
-   Without `-Portable`, a non-admin run now offers this option instead of failing at the UAC prompt.
-3. Open a new terminal and run `acapilot doctor`, then `acapilot --login` and `acapilot`.
-
-If scripts are blocked by policy, do it by hand: rename `acapilot.X.Y.Z.nupkg` to `.zip`, extract it, copy
-`tools\acapilot.exe` to `%LOCALAPPDATA%\Programs\acapilot` and add that folder to your user PATH.
-If Windows refuses to start the exe ("blocked by your administrator"), AppLocker or Defender Application Control
-blocks programs in your profile; ask IT to allow it, or run acapilot from Python (`python -m acapilot`) where
-Python is permitted. Per-user copies upgrade by running `install.ps1 -Portable` from the next zip; `U` shows
-the download link. The installer stages and atomically replaces the executable; if Windows reports it is still in
-use, close acapilot and rerun the installer. A failed replacement leaves the existing copy intact.
-
-### Setting it up for a team of 10-20
-
-A simple, reliable setup that needs no package server:
-
-1. One person (the release owner) downloads each new release zip and runs `install.ps1` with the shared folder,
-   for example `\\fileserver\tools\acapilot`. That puts the new `.nupkg` in the folder.
-2. Everyone else runs `install.ps1` once with the same folder.
-3. From then on, when a new package lands in the shared folder, each person sees `↑ 0.1.x · U` in the header and
-   presses `U` to upgrade.
-
-Alternatives: each release is also published to this repository's GitHub Packages NuGet feed, and the release
-workflow can push to your own internal feed (see [Updating](#updating)).
+The release is also available on GitHub Packages; see [Updating](#updating) for feed setup.
 
 ## Sign in and start
 
-acapilot uses the Azure CLI session, so install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
-first.
+acapilot reuses your Azure CLI login; it stores no passwords or tokens. Install the
+[Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), then:
 
 ```powershell
 az --version          # check the Azure CLI is installed
@@ -165,438 +190,288 @@ acapilot              # start
 acapilot --mock       # try it with offline sample data, no Azure needed
 ```
 
-Inside the app, `L` signs in again and `K` signs out. Sign-out is never automatic, because the Azure CLI session is
-shared with your other tools. When the sign-in expires while acapilot is open, a red **sign-in expired · press L**
-badge appears in the status bar and the list keeps its last known data until you sign in again.
+`acapilot --login` runs `az login` and exits. `L` signs in again from the UI; `K` signs out. Sign-out is never
+automatic because the Azure CLI session is shared with other tools. If a session expires while the UI is open, a
+sign-in notice appears and the app list keeps its last known data until you sign in again.
 
-### acapilot doctor
+`acapilot doctor` checks the config, terminal, certificate trust, Azure CLI and Container Apps extension, sign-in,
+Azure access, visible app count, log-host TLS, install/update source, and crash logs. It explains how to fix failed
+checks, changes nothing, and exits with code 1 when a required fix is needed. It is the first step when setup fails.
 
-`acapilot doctor` checks everything acapilot depends on, one line each, and says how to fix what is wrong:
-the config file (unknown settings, wrong types), proxy and OS certificate trust, Azure CLI version and the
-`containerapp` extension, sign-in, access to Azure and the subscription filter, how many container apps you can
-see, the ACA log-host TLS handshake, Chocolatey and the update folder (and whether a newer version is waiting there),
-the terminal, and any crash logs. It only reads, never changes anything, and exits with code 1 when something must
-be fixed. It is the
-first thing to run when acapilot does not work for a teammate.
+## Use the app
 
-```text
-✔ PASS  Azure CLI                2.64.0 at C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd
-✔ PASS  Azure sign-in            you@example.com · default subscription DEMO-NONPROD
-✖ FAIL  Azure access             Network error: SSLError certificate verify failed
-                                 → Check that the AVD trusts its corporate proxy CA. Ask IT to deploy it to
-                                   the Windows trusted root store, or run `acapilot fix-certs` (certificate checks stay on).
-```
+The Apps screen opens first. A typical workflow:
 
-### When something goes wrong
-
-- **Unexpected error:** acapilot saves a crash log in `~\.acapilot\crash\` (the last 10 are kept) and shows a
-  short message with its path instead of a Python traceback. The log has no local variables, and anything that
-  looks like a token, key or password is masked. Attach it to an issue.
-- **One subscription fails** (no access, disabled): the apps of the other subscriptions are still listed, with a
-  **1 subscription failed** badge and a notice that names it.
-- **Azure stops answering:** a refresh that takes more than 3 minutes is abandoned and started again; the list
-  keeps its last known data meanwhile.
-- **A typo in the config file** never stops acapilot: the setting falls back to its default and a notice says
-  which one (details with `acapilot doctor`).
-
-## How to use it
-
-acapilot opens on the **Apps** screen. A typical session:
-
-1. `g` — pick the subscription(s). Type to search a long list.
-2. `e` or `1`–`9` — choose an environment (`0` for all).
-3. `/` to search, `f` for filter pills (Status, Environment type, Region), `p` for problems only.
-4. Arrow keys to select an app; the **preview panel** below the list shows its environment, URL, revisions,
-   deployment time and the top problem, if any.
-5. `w` — *why is it failing?* `l` — logs. `d` — describe. `Enter` — revisions and replicas. `x` — shell.
-6. `?` — every key. `q` — quit.
+1. Press `g` to choose subscriptions, then `e` or `1`–`9` to choose an environment (`0` means all).
+2. Press `/` to search, `f` to filter by status/environment type/region, or `p` to show only problems.
+3. Move through apps with the arrow keys; the preview shows the environment, URL, revisions and top problem.
+4. Press `w` for a diagnosis, `l` for logs, `d` for configuration, `Enter` for revisions and replicas, or `c` to compare.
+5. Press `?` for help or `q` to quit.
 
 ### Apps screen keys
 
 | Key | Action |
 |---|---|
-| `g` | Search and switch subscription |
-| `e`, `1`–`9`, `0` | Cycle / choose an environment, or all |
+| `g` | Search and switch subscriptions |
+| `e`, `1`–`9`, `0` | Cycle or choose an environment; `0` shows all |
 | `/` | Search by app, environment, status, image or region |
-| `Ctrl+P` | Search apps and available app actions |
-| Click a column header | Sort by that column; click again to reverse |
-| `s` / `S` | Cycle sort columns / reverse the current sort |
-| `f` / `F` | Filters (status, environment type, region) / clear search and filters |
-| `p` | Only apps with a problem |
-| `v` | Show or hide the preview panel |
-| `Enter` | App details: revisions and replicas |
-| `w` | Why is it failing? |
-| `c` | Compare with the same app in another environment |
-| `m` | Metrics (1h / 6h / 24h) and who changed the app |
-| `d` | Describe |
-| `l` | Logs |
+| `Ctrl+P` | Search apps and available actions |
+| Click a column, `s` / `S` | Sort by a column / reverse sort |
+| `f` / `F` | Filter by status, environment type or region / clear filters |
+| `p` | Show only apps with a problem |
+| `v` | Show or hide the preview |
+| `Enter`, `w`, `c`, `m`, `d`, `l` | Details, diagnosis, compare, metrics, describe, logs |
 | `x` / `X` | Shell in a new terminal tab / in this terminal |
-| `o` / `u` | Open in the Azure portal / open the app's URL |
-| `T` | Stop a running app / start a stopped one (confirms first) |
-| `:` | Command bar: `start <app>`, `stop <app>`, `logs <app>`, `why <app>`, `metrics`, `describe`, `compare`, `env <x>`, `sub <x>`, `problems`, `unpinned`, `all` (Tab completes) |
-| `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` / `Home` | Move down / up, half page, last / first row |
-| `n` | Recent notifications |
-| `z` | Focus mode: hide the header and preview |
-| `!` after a TAG | The image uses `:latest` or no tag, so a restart can pull different code; `:unpinned` lists these apps |
-| `r` | Refresh now |
-| `U` | Check for a new version, or install the one found |
+| `o` / `u` | Open the Azure portal / app URL |
+| `T` | Stop a running app or start a stopped one (confirms first) |
+| `:` | Command bar: `start`, `stop`, `logs`, `why`, `metrics`, `describe`, `compare`, `env`, `sub`, `problems`, `unpinned`, `all` |
+| `j` / `k`, `Ctrl+D` / `Ctrl+U`, `G` / `Home` | Move, page, or jump to last/first row |
+| `n`, `z`, `r` | Notifications, focus mode, refresh |
+| `U` | Check for or install an update |
 | `L` / `K` | Sign in / sign out |
 | `?` / `q` | Help / quit |
 
-### Why is it failing? (`w`)
+An image marked `!` uses `:latest` or has no tag, so a restart may pull different code. `:unpinned` lists these apps.
 
-acapilot reads the app's configuration, its revisions (including a newest revision that never became ready),
-replica and container state, recent Azure system events, and the last 300 lines of container output from every
-replica (up to 6, restarted and not-ready ones first, read in parallel). It then lists findings, most severe first,
-each with its evidence, a **confidence** and what to try next.
+### Diagnosis (`w`)
 
-It recognises, among others: images that cannot be pulled, containers out of memory, Key Vault secrets that cannot
-be read, apps not listening on the ingress target port, failing health probes, crash loops, missing capacity or
-quota, probes pointing at a different port than ingress, and images that are not pinned (`:latest` or no tag;
-shown as information, not a failure). On this screen `l` opens the logs of the culprit
-container, `y` copies the report for a ticket or chat, and `r` checks again. Secret values are never shown.
+Diagnosis reads the app configuration, revisions (including a newest revision that never became ready), replica and
+container state, recent Azure system events, and up to 300 recent output lines from each of up to six replicas. It
+prioritizes restarted and not-ready replicas and reads them in parallel. Findings cover common issues such as image
+pull failures, out-of-memory exits, unreadable Key Vault references, wrong ingress ports, failing probes, crash loops,
+capacity or quota problems, and unpinned images.
 
-**Honest about live logs.** Live log tails only reach back a few hundred lines per replica, so:
+Findings show evidence, confidence and next steps. **HIGH** means Azure state/configuration or multiple evidence
+types agree; **MEDIUM** means Azure events or a large timestamped log window; **LOW** means sparse or untimestamped
+output. `l` opens culprit logs, `y` copies the report, and `r` checks again. Secret values are never shown.
 
-- Similar error lines are grouped with a count and first/last time, e.g.
-  `×147 Timeout after 30000ms calling pricing-api (first 13:20, last 13:29 IST, 3 replicas)`, and the finding
-  says which window the count covers ("in the last 600 lines from 2 replicas, since 21 Sep 13:20 IST").
-- "Started after the deployment" is only claimed when the log window reaches back past the newest revision's
-  creation time. Otherwise acapilot says it cannot tell.
-- While the screen is open, acapilot reads the tails again every 45 seconds and merges them into an in-memory
-  history for this session (duplicates removed). Nothing is written to disk; it is gone when acapilot closes.
-- A restarted container's crash output is usually gone from the live stream; the restart count and exit code
-  (read from Azure) are the stronger evidence there. For real history, send the environment's logs to
-  Log Analytics.
-
-**Confidence** follows the kind of evidence: **HIGH** for Azure's own state or configuration (or two kinds of
-evidence agreeing), **MEDIUM** for Azure system events or container output from a large, timestamped window, and
-**LOW** for a few log lines or lines without timestamps.
+Live logs only reach back a few hundred lines per replica. Similar errors are grouped with counts and a time window;
+the diagnosis only connects an error to a deployment when the available log window covers the deployment time. While
+the diagnosis screen is open, logs are refreshed every 45 seconds and merged into an in-memory session history. That
+history is not written to disk and disappears when acapilot closes. For long-term history, send environment logs to
+Log Analytics.
 
 ### Compare environments (`c`)
 
-Select an app and press `c`. acapilot finds the same app in other environments by name, ignoring environment
-words such as `dev`, `uat` or `prd` (`orders-api-dev` matches `orders-api-uat`), and asks which one when there are
-several. Both apps' configuration is read (one call each) and lined up:
+acapilot finds the same app by name in other environments (for example `orders-api-dev` and `orders-api-uat`) and
+asks you to choose when several matches exist. It compares:
 
 | Area | Compared |
 |---|---|
-| Image | Image and tag of every container (and init container) |
-| Revisions & traffic | Revision mode, traffic split, number of active revisions |
-| CPU & memory | Per container |
-| Scaling | Min/max replicas and every scale rule |
-| Environment variables | Names and plain values; secret references by name; values that look like secrets are masked and compared by fingerprint only |
-| Secrets & Key Vault | Which secrets exist, which Key Vault and identity each one uses (never the value) |
-| Health probes, ingress, identity | Probe paths/ports/timing, exposure, target port, IP restrictions, custom domains, workload profile, managed identities, registry pull identity |
+| Image | Image and tag for each container and init container |
+| Revisions and traffic | Revision mode, traffic split, active revision count |
+| Resources and scaling | CPU, memory, min/max replicas and scale rules |
+| Environment variables | Names and plain values; secret references by name; secret-like values are masked and fingerprinted |
+| Secrets and Key Vault | Secret names, Key Vault and identity references; never secret values |
+| Networking and identity | Probe settings, ingress, exposure, IP restrictions, domains, workload profile and managed identities |
 
-`≠` marks a real difference, `◀`/`▶` an item that exists on one side only, and `≈` a value that differs only by
-the environment name (`https://pricing-dev…` vs `https://pricing-uat…`), which is usually expected. Only
-differences are shown; `a` shows every item, `s` swaps the sides and `y` copies the differences for a ticket.
+Only differences are shown by default. `a` shows all fields, `s` swaps sides, and `y` copies a report. `≈` means only
+an environment name differs; `◀` and `▶` mean a value exists on one side only.
 
-### Metrics and changes (`m`)
+### Metrics, changes, details and logs
 
-Rest the cursor on an app for a moment and the preview adds a **Last hour** line: small charts of CPU, memory,
-requests and latency (and restarts, when there were any). Press `m` for the full view:
+The Apps preview shows last-hour CPU, memory, requests and latency after the cursor rests on an app. Press `m` for
+metrics and changes: Azure Monitor data for 1, 6 or 24 hours, plus Azure activity-log updates, restarts, starts and
+stops from the last 90 days. Results are read for the selected app, cached for a minute, and skipped while Azure is
+throttling. The Reader role includes access to these metrics and activity-log entries.
 
-- **Metrics** from Azure Monitor: CPU, memory, requests, latency, replicas and restarts, each as a text chart with
-  the latest value, average and maximum. `1`, `2` and `3` switch between the last hour, 6 hours and 24 hours.
-- **Changes** from the Azure activity log for the last 90 days: who updated, restarted, started or stopped the
-  app, when (IST), and whether it succeeded. Pipelines show as `pipeline (service principal …)`, managed
-  identities as `managed identity …`.
+Press `Enter` to inspect revisions, traffic and replicas. `R` restarts the selected app's active revision or the
+selected revision in details, after confirmation. Success is reported only after the expected new ready replicas
+appear (up to three minutes); read-only environments block restarts.
 
-Metrics and changes are read only for the app you select (one call each), are reused for a minute, and are skipped
-while Azure is throttling, so they do not add to the fleet-wide refresh. Reading them needs the Reader role, which
-includes Azure Monitor metrics and the activity log.
+`T` or `:start <app>` / `:stop <app>` changes app power state after confirmation and needs Contributor on the app.
+In app details, tab 4 edits environment variables: `e` edits, `a` adds, and `Ctrl+Z` reverts. Only plain values can
+be changed; secret-backed variables stay in secrets. acapilot shows the exact changes before Azure creates a new
+revision. Read-only environments block these actions.
 
-### App details and logs
+In logs, `/` searches text or `re:pattern`, `&text` filters matching lines, `1`–`4` select severity, `a` switches
+between app/system sources, and `e` shows errors only. `f`, `End` or `G` resumes following; scrolling up pauses it.
+Use `t` to jump to a time, `m` to insert a marker, `y` to copy, `Y` to copy masked Markdown, or `s` to save visible
+lines to `./acapilot-logs/` (saved lines are not masked). Lines are tagged **App/System** and **OUT/ERR/STS**.
 
-In the app list, `R` restarts the selected app's active revision after confirmation. In app details, `R` restarts
-the selected revision after confirmation. Both screens show persistent progress and retain the result; acapilot
-confirms success only after it sees the expected number of new ready replicas, with a 3-minute timeout.
-Read-only environments still block restarts.
+## Permissions and safety
 
-**Start and stop.** `T` stops a running app (replicas go to zero, the configuration is kept) or starts a stopped one,
-on the app list and in app details; `:start <app>` / `:stop <app>` do the same. It needs the Contributor role on the
-app and is blocked in read-only environments like a restart.
+Browsing, status, describe, diagnosis and logs need **Reader** on subscriptions or resource groups. Restart requires
+`Microsoft.App/containerApps/revisions/restart/action`; shell requires
+`Microsoft.App/containerApps/containers/exec/action`; viewing secret values requires permission to list secrets.
+Azure RBAC and Azure Policy remain authoritative.
 
-**Environment variables.** In app details, tab 4: `e` edits the selected variable, `a` adds one, `Ctrl+Z` reverts the
-last change. Only plain values can be changed; variables that come from a secret stay in the app's secrets. A review
-screen lists the exact differences first, and Azure then creates a new revision (in single-revision mode it replaces
-the old one). Read-only environments block editing.
+Environment names containing `prd`, `prod` or `production` are read-only by default. Actions always ask for
+confirmation. Secret values remain masked unless explicitly revealed; set `show_secrets = false` to disable reveal.
+Use `--read-only` to block restarts, shells and secret values everywhere.
 
-| Log key | Action |
-|---|---|
-| `/` | Search: text or `re:pattern`; `&text` shows only matching lines; empty clears |
-| `n` / `N` | Next / previous match (follow pauses) |
-| `1`-`4` | Level chips: ALL / ERR / WARN / INFO (click works too) |
-| `a` | App output + system events / app only / system only |
-| `e` | Errors only |
-| `f`, `End`, `G` | Resume following (scrolling up pauses it and counts new lines) |
-| `J` | Show JSON lines as `ERROR message key=value` |
-| `t` | Jump to a time (HH:MM, IST) |
-| `m` | Insert a marker |
-| `w` | Wrap long lines |
-| `y` / `s` | Copy visible lines / save them to `./acapilot-logs/` (not masked) |
-| `Y` | Copy visible lines as Markdown for an incident chat (tokens, keys and passwords masked) |
-| `c` | Clear the view |
-| Mouse drag + `Ctrl+C` | Copy a selection |
-| `Esc` | Stop and go back |
+`acapilot audit --since 7d` prints local action metadata; `:audit` opens the same history in the UI. The
+append-only-by-convention JSONL file (`~/.acapilot/audit.jsonl`, or `ACAPILOT_AUDIT_PATH`) records the time, actor
+when available, resource/action, changed field names, policy decision and outcome—not values, shell arguments,
+tokens or environment contents. It is not tamper-proof and is not a compliance-integrity record.
 
-Each line starts with its source (**App** or **System**) and stream (**OUT**, **ERR** or **STS**); timestamps read
-`YYYY-MM-DD HH:MM:SS`.
+See [SECURITY.md](SECURITY.md) for what is stored and masked, release verification, shared-machine install security,
+and vulnerability reporting.
+
+## Configuration
+
+Create a starter config with `acapilot --write-config`. The default path is `~/.acapilot/config.toml`; command-line
+options override file settings.
+
+```toml
+subscriptions = []                  # empty means all; names or IDs narrow scope
+env = "dev"                          # start filtered to matching environments
+refresh = 30                         # seconds between app-list refreshes (minimum 10)
+status_refresh = 300                 # seconds between healthy revision checks
+parallel = 4                         # concurrent Azure calls (maximum 32)
+read_only = ["*prd*", "*prod*"]      # block changes and shell in matching environments
+check_updates = true
+update_source = 'C:\packages\acapilot'
+ca_bundle = 'C:\certs\approved-ca.pem' # optional; system trust is the default
+glyphs = "auto"                      # auto | unicode | safe
+columns = ["status", "name", "replicas", "detail"]
+remember_view = true
+theme_preset = "default"             # default | high-contrast | mono
+```
+
+Other settings include `logs`, `exec`, `shell`, `show_secrets`, `theme` and `pipelines`. `NO_COLOR` selects the
+monochrome theme. `--fresh` starts without restoring the remembered filters, sort or selection.
+
+**Team policy.** Organizations can provision `~/.acapilot/team-policy.toml`, set `team_policy` in config, or use
+`ACAPILOT_POLICY` (the older `ACAPILOT_TEAM_POLICY` is also accepted). Invalid or unavailable explicitly configured
+policy disables mutations but leaves read-only browsing available. Team restrictions and denials only add
+restrictions; personal settings cannot override them. This is client-side defense in depth, not a replacement for
+Azure RBAC or Policy. AI/MCP allow/deny rules are exposed for integrations to evaluate; the core app does not enforce
+them. Policy contents are not printed by `acapilot doctor`.
+
+**Terminal characters.** Consolas and Lucida Console may not draw thin box/chart characters. `glyphs = "safe"` uses
+characters those fonts support; `auto` selects safe glyphs on Windows and Unicode elsewhere. Windows Terminal with
+Cascadia Mono can use `glyphs = "unicode"` for finer charts.
+
+**Logs and certificates.** `logs = "auto"` tries the live REST stream, Log Analytics, then the Azure CLI; `la` uses
+Log Analytics only (typically 2–5 minutes behind and requires Log Analytics Reader on the workspace). Certificate
+verification stays enabled. On Windows, `acapilot fix-certs` exports trusted OS certificates to
+`~/.acapilot/ca-bundle.pem`, updates config and tests Azure connectivity; `--check` tests without changing anything.
+Use `acapilot export-ca` to export without configuring, or supply an approved PEM with `--ca-bundle`, `ca_bundle` or
+`ACAPILOT_CA_BUNDLE` (`REQUESTS_CA_BUNDLE` is also supported). Never disable TLS verification.
+
+**Deployment names.** The `BY` column prefers an app's `deployedBy` tag. Otherwise, it gradually checks recent
+activity-log entries for apps on screen; pipelines show `CI` and managed identities `MI`. Use `[pipelines]` to map a
+service-principal GUID (or its first eight characters) to a readable pipeline name.
+
+### Command-line reference
+
+```text
+acapilot [options]
+  -e, --env TEXT             Start filtered to matching environments
+  -s, --subscription VALUE   Limit subscriptions; repeatable
+      --refresh SECONDS      Refresh interval (minimum 10)
+      --parallel N           Concurrent Azure calls (maximum 32)
+      --logs auto|rest|la|az Choose log source
+      --glyphs auto|unicode|safe
+      --theme default|high-contrast|mono
+      --fresh                Do not restore the remembered list view
+      --exec auto|window|inline
+      --shell COMMAND        Shell for container exec
+      --update-source SOURCE Package source for updates
+      --no-update-check      Skip startup update check
+      --read-only            Block restarts, shells and secret values
+      --config PATH          Use another config file
+      --write-config         Create a starter config and exit
+      --debug [PATH]         Write an Azure-call debug log
+      --mock                 Use offline sample data
+      --doctor               Check setup and exit (same as: acapilot doctor)
+      --login / --logout     Manage Azure CLI sign-in and exit
+      --version              Print the version
+
+acapilot doctor
+acapilot audit --since 7d
+acapilot fix-certs [--check]
+acapilot export-ca [--output PATH]
+```
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    U([You]) -->|keys| TUI["acapilot<br/>Textual UI"]
-    TUI --> CRED["Azure CLI session<br/>(az login)"]
-    CRED --> RG["Azure Resource Graph<br/>one query: all apps"]
-    CRED --> ARM["ARM REST API<br/>revisions · replicas · config"]
-    CRED --> LOG["Log stream<br/>app output + system events"]
+    U([You]) -->|keys| TUI["acapilot · Textual UI"]
+    TUI --> CRED["Azure CLI session · az login"]
+    CRED --> RG["Azure Resource Graph · app inventory"]
+    CRED --> ARM["ARM REST API · revisions, replicas, config"]
+    CRED --> LOG["Container Apps logs · app and system"]
     LOG -. fallback .-> AZ["az containerapp logs show"]
     RG --> TUI
     ARM --> TUI
     LOG --> TUI
-    TUI -->|x| EXEC["az containerapp exec<br/>(shell)"]
+    TUI -->|x| EXEC["az containerapp exec"]
 ```
 
-1. **Sign-in.** acapilot asks the Azure CLI for a token (`AzureCliCredential`). It never sees or stores your password.
-2. **List.** Every `refresh` seconds (default 30), one Azure Resource Graph query returns all container apps in the
-   selected subscriptions, joined with their managed environments.
-3. **Status.** Revisions are read with the ARM REST API only when an app changed, every minute for apps with a
-   problem, and every `status_refresh` seconds (default 300) for healthy ones. This keeps Azure calls low and avoids
-   throttling (HTTP 429). If Azure throttles anyway, acapilot halves its parallel calls, keeps the last known status
-   and says so in the status bar.
-4. **Fast startup.** A small local cache can show the last app inventory immediately while Azure refreshes it. Cached
-   rows are marked as old until confirmed. The cache is scoped to the signed-in tenant, user and subscription filter;
-   it contains no revision templates, environment values or secrets and expires after 30 days.
-5. **Screens.** Details, describe, diagnosis and logs load on demand in background threads, so the UI never blocks.
-   App details follow a restart or deployment while it is changing, then stop polling after it settles.
-6. **Logs.** Streamed from the Container Apps log endpoint; if that is blocked (for example by a corporate proxy),
-   acapilot falls back to `az containerapp logs show`, keeping TLS verification on.
-
-### Code layout
-
-```text
-src/acapilot/
-  cli.py          command-line options, entry point
-  config.py       ~/.acapilot/config.toml and option precedence
-  azure.py        Azure CLI credential, Resource Graph, ARM REST, logs, retries and throttling
-  models.py       apps, revisions and status rules
-  diagnose.py     rules that turn Azure data into findings, with confidence (no Azure calls)
-  evidence.py     log windows, grouped errors, deployment correlation, in-memory session history
-  compare.py      environment comparison: pairing, snapshots, masking, differences (no Azure calls)
-  logs.py         timestamp normalisation and log styling
-  updates.py      update check and Chocolatey upgrade hand-off
-  terminal.py     shell hand-off and clipboard
-  imagepin.py     is an image pinned? (:latest / no tag vs a version tag or digest)
-  doctor.py       acapilot doctor checks, including install-folder permissions on Windows
-  mock.py         offline sample data for --mock and tests
-  viewstate.py    remembered list view (~/.acapilot/view-state.json)
-  ui/             Textual screens: apps, detail, describe, diagnose, compare, logs, header/footer, dialogs
-scripts/          install.ps1, packaging, release zip, version bump, install test, lock-deps.sh
-requirements/     hash-locked build and security-tool dependencies (build.txt, tools.txt) and their .in sources
-.github/workflows ci.yml, version-on-main.yml, release.yml
-tests/            unit tests and offline UI tests
-```
+acapilot gets tokens from Azure CLI through `AzureCliCredential`; it never sees or stores your password. One
+Resource Graph query lists apps across selected subscriptions. Revision status refreshes on change, every minute for
+apps with problems, and every five minutes for healthy apps by default. A tenant/user/subscription-scoped inventory
+cache can render immediately while Azure refreshes; it expires after 30 days and contains no revision templates,
+environment values or secrets. Details, diagnosis and logs load on demand in background workers. If Azure throttles,
+acapilot reduces parallel calls and keeps the last known status. If the live log endpoint is blocked, it falls back
+to `az containerapp logs show` with TLS verification still enabled.
 
 ## Configuration
 
 Create a starter file with `acapilot --write-config` (`~/.acapilot/config.toml`). Command-line options override it.
 
-```toml
-subscriptions = []                         # empty means all; set explicit names or IDs to narrow scope
-env = "dev"                              # start filtered to matching environments
-refresh = 30                             # seconds between list refreshes (minimum 10)
-status_refresh = 300                     # seconds between revision re-reads for healthy apps
-parallel = 4                             # concurrent Azure calls (maximum 32)
-read_only = ["*prd*", "*prod*"]           # environments where restarts, shells and secrets are blocked
-check_updates = true                     # look for a new version at startup
-update_source = 'C:\packages\acapilot'   # single quotes keep the backslashes
-ca_bundle = 'C:\certs\company-ca.pem'    # optional override; system certificate store is used by default
-glyphs = "auto"                          # auto | unicode | safe (see below)
-columns = ["status", "name", "replicas", "detail"]   # optional: which list columns to show
-remember_view = true                     # restore filters, sort and selection at start (--fresh turns it off)
-theme_preset = "default"                 # default | high-contrast | mono (NO_COLOR selects mono)
-```
-
-Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`, `pipelines`.
-
-**Characters (`glyphs`):** Consolas and Lucida Console, the usual fonts in the Windows console and on Azure Virtual
-Desktop, cannot draw the thin block characters used for charts, button edges and scroll bars; they show as boxes
-with a question mark. With `glyphs = "safe"` acapilot draws only characters those fonts have (charts use `░▒▓█`,
-rounded corners become square, `✔` becomes `√`). `auto`, the default, is safe on Windows and full Unicode
-elsewhere. If your terminal font has them (Windows Terminal with Cascadia Mono), `glyphs = "unicode"` gives finer
-charts.
-
-**Colours:** every colour can be changed in a `[theme]` table, for example `ok = "#00ff7f"` or `background = "#0b0e14"`.
-Keys: `label value key action scope alert ok border warn deploying stopped muted app system background surface
-panel hover focus selection`.
-
-**Logs (`logs`):** `auto` (default) tries the live REST stream, then the environment's Log Analytics workspace, then
-the `az` CLI. `la` uses Log Analytics only: it uses acapilot's own HTTPS connection, so it works behind a proxy, but
-lags by about 2-5 minutes (the source line says "Log Analytics, ~2-5 min delay") and needs the Log Analytics Reader
-role on the workspace. A 409 `ErrorGeneratingAuthToken` from Azure is retried once, then the fallbacks continue.
-
-**Pipeline names (`[pipelines]`):** CI/CD runs sign in as service principals. Map one to a readable name by its GUID
-or first 8 characters; it is shown in Changes (`m`) and the preview instead of "pipeline (service principal 4b427351)".
-The BY column still shows `CI`.
-
-```toml
-[pipelines]
-4b427351 = "ADO billing release"
-"4b427351-0000-4000-8000-00000000abcd" = "ADO billing release"
-```
-
-```text
-acapilot [options]
-  -e, --env TEXT              Start filtered to matching environments
-  -s, --subscription VALUE    Limit subscriptions; repeatable
-      --refresh SECONDS       Refresh interval, minimum 10
-      --parallel N            Concurrent Azure calls (default 4, maximum 32)
-      --logs auto|rest|la|az  Log source (la = Log Analytics only)
-      --ca-bundle PATH        PEM CA bundle for enterprise/private TLS certificates
-      --glyphs auto|unicode|safe  Characters for charts and borders (safe: Windows console fonts)
-      --theme default|high-contrast|mono  Colour preset (NO_COLOR selects mono)
-      --fresh                 Do not restore the remembered list view
-      --exec auto|window|inline
-      --shell COMMAND         Shell command for container exec
-      --update-source SOURCE  Chocolatey source (name, URL or folder) to check for updates
-      --no-update-check       Do not look for a newer version at startup
-      --read-only             Block restarts, shells and secret values
-      --config PATH           Use another config file
-      --write-config          Create a starter config file
-      --debug [PATH]          Write Azure call diagnostics
-      --mock                  Offline sample data
-      --doctor                Check the setup and exit (same as: acapilot doctor)
-      fix-certs [--check]     Make the az CLI trust the CAs Windows trusts (verification stays on)
-      export-ca [--output]    Export Windows' trusted CAs to a PEM file
-      --login / --logout      Manage the Azure CLI session and exit
-      --version               Print the version
-```
-
-**Certificate trust:** acapilot verifies HTTPS using the operating system's trusted certificate store by default.
-On Windows this includes certificates deployed by AVD or company device policy. If the approved proxy CA is not
-available to the app or Azure CLI, run `acapilot fix-certs`: it exports the certificates Windows trusts to
-`~/.acapilot/ca-bundle.pem`, sets `ca_bundle` in your config and tests `https://management.azure.com/` with
-verification on (`--check` only tests). To undo, delete the `ca_bundle` line. Then run `acapilot doctor` again. The configured bundle is passed to acapilot's `az` log fallback as well. You can also
-point acapilot at an IT-provided PEM with `--ca-bundle`, `ca_bundle` or `ACAPILOT_CA_BUNDLE`
-(`REQUESTS_CA_BUNDLE` also works). Never disable certificate verification; a self-signed certificate does not help,
-because it is not the proxy's certificate.
-
-**Deployment attribution:** the `BY` column shows a short name for who deployed each app:
-up to four letters of the first name (`Alex`, `Sam`), with the surname initial when two people share it (`AleL`,
-`AleK`). It reads the app's
-`deployedBy` resource tag first. Apps without the tag are filled in gradually from the Azure activity log (one app
-every few seconds, only for apps on screen, paused while Azure throttles): the newest successful update's caller.
-Pipelines show `CI` and managed identities `MI`, because Azure records the pipeline's service principal, not the
-person who started it; to show the person, let the pipeline set the tag, for example
-`--tags deployedBy=$(Build.RequestedForEmail)` in Azure DevOps or `deployedBy=${{ github.actor }}` in GitHub Actions.
-The list shows the short name only; the preview shows the full value and where it came from.
-
 ## Updating
 
-When a newer version is available, the header shows `0.1.0  ↑ 0.1.1 · U`. Press `U` and confirm: acapilot closes,
-and an administrator window waits for it to exit and runs `choco upgrade acapilot -y --version 0.1.1` against your
-`update_source`. Start acapilot again afterwards. Pressing `U` with nothing pending checks now and tells you which
-source it looked at and what it found.
+When an update is available, the header shows the new version and `U`. Confirming closes acapilot and starts the
+Chocolatey upgrade in an administrator window. Start acapilot again afterwards. Press `U` when no update is shown
+to check the configured source now.
 
-| Installed with | How to upgrade |
+| Install type | Upgrade |
 |---|---|
-| `install.ps1` (Chocolatey) | New `.nupkg` in the package folder, then `U`; or run `install.ps1` from the new zip |
-| Portable | Run `install.ps1` from the new zip |
-| Source / pip | `git pull` and `python -m pip install -e ".[dev]"`, or re-run the `pip install git+...` command |
+| Chocolatey via `install.ps1` | Put the new `.nupkg` in the package folder and press `U`, or run `install.ps1` from the new zip |
+| Portable | Run `install.ps1 -Portable` from the new zip |
+| Source / pip | Pull changes and reinstall with `python -m pip install -e ".[dev]"`, or rerun the pip install command |
 
-**Coming from 0.9.x?** Versions restarted at 0.1.0 (see below), so `U` in a 0.9.x build does not offer 0.1.x.
-Run `install.ps1` from the 0.1.0 zip once: it moves the old 0.9.x packages into `retired-0.9\` inside the package
-folder (nothing is deleted) and installs 0.1.0. After that, `U` works as usual.
+Versions restarted at 0.1.0; a 0.9.x installation will not offer 0.1.x through `U`. Run the 0.1.0 installer once;
+it moves old 0.9.x packages into `retired-0.9\` instead of deleting them.
 
-**Package feeds (optional).** Each release is also pushed to this repository's GitHub Packages NuGet feed. GitHub
-Packages always needs a token to download NuGet packages, even for a public repository, so each person needs a
-personal access token (classic) with only `read:packages`:
+Each release is also pushed to the GitHub Packages NuGet feed. Downloading requires a personal access token (classic)
+with only `read:packages`:
 
 ```powershell
 choco source add -n acapilot-github -s "https://nuget.pkg.github.com/andetejas/index.json" -u <github-user> -p <token>
 choco install acapilot -y --source acapilot-github
 ```
 
-To push to your own internal feed on every release, set the repository secrets `INTERNAL_FEED_URL` and
-`INTERNAL_FEED_API_KEY`. acapilot is deliberately **not** published to the public Chocolatey Community Repository or
-nuget.org; the release workflow refuses those URLs.
-
-## Versioning and releases
-
-acapilot uses [semantic versioning](https://semver.org), starting at **0.1.0**:
-
-| Pull request title | Next version |
-|---|---|
-| anything (default) | patch: `0.1.0` → `0.1.1` → `0.1.2` |
-| contains `[minor]` | minor: `0.1.7` → `0.2.0` |
-| contains `[major]` | major: `0.9.3` → `1.0.0` |
-
-While the version starts with `0.`, the tool is in active development for the team; `1.0.0` marks the first stable
-release. Only the pull request title counts: a marker in a commit description inside the pull request is ignored.
-The earlier private builds 0.5–0.9.25 and the mistaken 1.0.0 are withdrawn and never offered as upgrades.
-
-```mermaid
-flowchart LR
-    B["work on a branch"] --> PR["pull request<br/>CI: tests on Windows + Linux,<br/>package + install test"]
-    PR --> M["merge to main"]
-    M --> V["version-on-main<br/>bump version, move CHANGELOG<br/>notes, tag vX.Y.Z"]
-    V --> R["release: build (read-only)<br/>tag on main? tests, exe, .nupkg, zip,<br/>SBOM, Chocolatey install test"]
-    R --> P["release: publish (no repo code)<br/>sign provenance + SBOM attestation"]
-    P --> GH["GitHub Release<br/>zip + .sha256 + SBOM"]
-    P --> PKG["GitHub Packages<br/>(+ internal feed if set)"]
-```
-
-On every merge to `main`, the `version-on-main` workflow picks the next version (`scripts/next_version.py`), moves
-the **Unreleased** notes in [CHANGELOG.md](CHANGELOG.md) under it, commits, tags `vX.Y.Z` and starts the `release`
-workflow. Its **build** job checks the tag is on `main`, tests, builds the Windows executable from hash-locked
-dependencies (`requirements/build.txt`), packages it, writes the SBOM and installs it with Chocolatey on a clean
-Windows runner, all with a read-only token. Only then does the separate **publish** job, which runs no repository
-code, sign build provenance, attach the SBOM and publish the release. The version job reads the title of the merge
-that started it (not the newest commit on `main`), so two quick merges cannot mix up `[minor]`. Merging a Dependabot
-update does not cut a release; its change ships with the next one. Every GitHub Action is pinned to a commit SHA.
-
-## Daily maintenance
-
-GitHub Dependabot checks Python dependencies and GitHub Actions every day at 09:00 IST. Compatible Python
-minor/patch updates are grouped into reviewable pull requests; major updates remain separate. The CI workflow also
-runs the supported Python and operating-system test matrix daily against `main`, in addition to running on pushes
-and pull requests, and a nightly `pip-audit` scan of the locked dependencies (it never blocks pull requests).
-After changing dependencies, run `scripts/lock-deps.sh` (needs `pip install uv`) and commit `requirements/*.txt`. Updates are not auto-merged: review the Dependabot pull request and passing CI before merging.
-
-## Contributing
-
-See the [contribution guide](CONTRIBUTING.md) for development setup, tests, packaging notes, and pull request
-expectations. Bug reports and feature ideas can be submitted with the repository's issue forms.
+An internal feed can be configured with repository secrets `INTERNAL_FEED_URL` and `INTERNAL_FEED_API_KEY`.
+acapilot is not published to the public Chocolatey Community Repository or nuget.org.
 
 ## Troubleshooting
 
-| Symptom | What to do |
+| Symptom | What to try |
 |---|---|
-| Anything not working | Run `acapilot doctor` first: it checks the whole setup and says what to fix |
-| "Not signed in", "sign-in expired" or empty list | Press `L` or run `acapilot --login`, then check `az account list` shows the subscription |
-| acapilot closed with "unexpected error" | Attach the crash log it names (in `~\.acapilot\crash\`) to an issue |
-| "Azure is throttling requests" | Real HTTP 429 from Azure. acapilot slows down on its own; raise `status_refresh` or lower `parallel` if it persists |
-| Logs fail with a certificate error | Check that the AVD trusts its corporate proxy CA, then run `acapilot --doctor`. If it is not deployed to the OS trust store, ask IT to install it or configure an approved PEM file with `ca_bundle`; certificate checks stay enabled. |
-| Boxes with `?` in charts, buttons or scroll bars | The terminal font lacks those characters. Set `glyphs = "safe"` (the default on Windows), or use Windows Terminal with Cascadia Mono |
-| `U` says no package was found | Check `update_source` points at the folder with the new `.nupkg`; `U` tells you which source it checked |
-| `U` does nothing on a 0.9.x build | Run `install.ps1` from the 0.1.0 zip once (see [Updating](#updating)) |
-| Something else | Run `acapilot --debug` and attach the log to an [issue](https://github.com/andetejas/acapilot/issues) — it has no secrets, but check before posting |
+| Setup or anything else is failing | Start with `acapilot doctor`; it checks setup and suggests fixes |
+| "Not signed in", sign-in expired or empty list | Press `L` or run `acapilot --login`, then check `az account list` |
+| Unexpected error | Attach the crash log named by acapilot from `~\.acapilot\crash\` to an issue |
+| One subscription fails | Other subscriptions remain visible; check the failed-subscription notice and access |
+| Azure is throttling | acapilot backs off; if it persists, increase `status_refresh` or lower `parallel` |
+| Certificate error in logs | Check OS trust for the approved proxy CA; use `acapilot fix-certs` or configure an approved PEM |
+| `?` boxes in charts or scroll bars | Set `glyphs = "safe"` or use Windows Terminal with Cascadia Mono |
+| `U` cannot find a package | Check `update_source`; `U` reports which source it checked |
+| `U` on a 0.9.x build offers no 0.1.x | Run `install.ps1` from the 0.1.0 zip once; see [Updating](#updating) |
+| Still stuck | Run `acapilot --debug`, review the log for sensitive data, then attach it to an [issue](https://github.com/andetejas/acapilot/issues) |
 
-## Permissions and safety
+Unexpected errors produce a crash log with no local variables; token-, key- and password-like strings are masked.
+Only the last 10 crash logs are kept. Azure errors in one subscription do not hide apps from other subscriptions.
 
-Browsing, status, describe, diagnosis and logs need **Reader** on the subscriptions or resource groups. Actions need
-more: `Microsoft.App/containerApps/revisions/restart/action` to restart, `Microsoft.App/containerApps/containers/exec/action`
-for a shell, and permission to list secrets to see secret values. Azure RBAC is always the source of truth.
+## Development and releases
 
-Environments whose names contain `prd`, `prod` or `production` are read-only by default, every action asks for
-confirmation, and secret values stay masked until you reveal one (`show_secrets = false` turns revealing off).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, packaging and pull-request expectations. The
+test suite includes offline UI tests using the same sample data as `--mock`. Static SVG baselines are compared on
+Linux with Python 3.13; refresh them with `pytest -m snapshot --snapshot-update` and review the SVG diff.
 
-See [SECURITY.md](SECURITY.md) for what acapilot stores on disk, what it masks, how releases are built and verified,
-how install folders are locked on shared machines, and how to report a vulnerability.
+The app is Python 3.10+. The Windows executable is built with PyInstaller; packages use Chocolatey/NuGet and
+PowerShell. CI runs tests on Windows and Linux. Each merge to `main` selects a patch version by default; add
+`[minor]` or `[major]` to the pull request title to select that version bump. The release workflow tests and builds
+the Windows executable, package, zip and SBOM before a separate publish job signs build provenance and publishes
+the release.
+
+GitHub Dependabot checks Python dependencies and Actions daily. The supported test matrix and a nightly dependency
+audit also run against `main`. After changing dependencies, run `scripts/lock-deps.sh` and commit
+`requirements/*.txt`; updates are reviewed rather than auto-merged.
 
 ## License
 
