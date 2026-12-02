@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.28
+
 - Added an opt-in AI explanation for deterministic diagnosis evidence, with Ollama and Groq behind one provider
   interface. AI is disabled by default, asks before sending evidence, and never takes actions. The README lists every
   AI setting (provider, Ollama URL and model, Groq model and `GROQ_API_KEY`) and what is sent. A team policy `[ai]`
@@ -461,6 +463,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
