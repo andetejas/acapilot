@@ -15,6 +15,9 @@ shell in a container — without clicking through the Azure portal.
 
 If you know [k9s](https://k9scli.io) for Kubernetes, acapilot is the same idea for Azure Container Apps.
 
+> acapilot is an independent open-source project. It is not made, endorsed or supported by Microsoft; "Azure" is a
+> trademark of Microsoft Corporation.
+
 ## Contents
 
 - [What it does](#what-it-does)
@@ -573,4 +576,6 @@ See [SECURITY.md](SECURITY.md) for what acapilot stores on disk, what it masks, 
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Bundled third-party components keep their own licences: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Community files: [Code of Conduct](CODE_OF_CONDUCT.md),
+[Governance](GOVERNANCE.md), [Support](SUPPORT.md).

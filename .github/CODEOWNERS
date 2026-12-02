@@ -1,0 +1,9 @@
+# Every change needs the maintainer's review. Sensitive paths are listed so they stay explicit.
+*                          @andetejas
+/.github/                  @andetejas
+/scripts/                  @andetejas
+/requirements/             @andetejas
+/chocolateyinstall.ps1     @andetejas
+/acapilot.nuspec           @andetejas
+/SECURITY.md               @andetejas
+/LICENSE                   @andetejas

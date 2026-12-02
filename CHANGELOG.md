@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Project governance files:** Code of Conduct, CODEOWNERS, pull request template, SUPPORT, GOVERNANCE and
+  third-party notices, a named copyright holder in the licence, and a note in the README that acapilot is not a
+  Microsoft product. New CodeQL, dependency-review and OpenSSF Scorecard workflows (all actions pinned by SHA).
+
 ## 0.1.20
 
 - **CI fix, one flaky test:** the "changed in Azure meanwhile" test could fail on slow runners because the second
