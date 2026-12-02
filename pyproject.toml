@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "acapilot"
 dynamic = ["version"]
-description = "A k9s-style terminal UI for Azure Container Apps"
+description = "A keyboard-driven terminal UI for Azure Container Apps: see every app, find why one is failing, read logs, restart safely."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
