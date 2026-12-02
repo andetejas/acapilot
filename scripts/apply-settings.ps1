@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $Full = "$Owner/$Name"
 $Description = 'A keyboard-driven terminal UI for Azure Container Apps: see every app, find why one is failing, read logs, restart safely.'
 $Topics = @('azure', 'azure-container-apps', 'container-apps', 'terminal-ui', 'tui', 'textual', 'python', 'devops', 'sre', 'cli', 'k9s')
-$Checks = @('test (ubuntu-latest, 3.10)', 'test (ubuntu-latest, 3.13)', 'test (windows-latest, 3.12)', 'powershell', 'shellcheck', 'package')
+$Checks = @('hygiene', 'test (ubuntu-latest, 3.10)', 'test (ubuntu-latest, 3.13)', 'test (windows-latest, 3.12)', 'powershell', 'shellcheck', 'package')
 
 function Say([string]$text) { Write-Host "==> $text" -ForegroundColor Cyan }
 function Warn([string]$text) { Write-Host "WARNING: $text" -ForegroundColor Yellow }
