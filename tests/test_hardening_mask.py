@@ -188,7 +188,7 @@ def crumbs(screen):
     return str(screen.query_one("#crumbs", Static).render())
 
 
-async def edit_and_confirm(app, pilot, screen, envs, name, value):
+async def edit_and_confirm(app, pilot, screen, envs, name, value, back=True):
     envs.move_cursor(row=next(i for i in range(envs.row_count) if str(envs.get_row_at(i)[1]) == name))
     await pilot.press("e")
     assert await wait_until(pilot, lambda: isinstance(app.screen, EnvEditScreen) and app.screen.focused is not None)
@@ -196,7 +196,8 @@ async def edit_and_confirm(app, pilot, screen, envs, name, value):
     await pilot.press("enter")
     assert await wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
     await pilot.press("y")
-    assert await wait_until(pilot, lambda: app.screen is screen)
+    if back:   # not when a second review screen can open before the next poll (see the concurrency test)
+        assert await wait_until(pilot, lambda: app.screen is screen)
 
 
 def add_sidecar(az):
@@ -289,7 +290,8 @@ def test_backend_concurrency_error_reloads_and_reviews_again():
                     az.revs[app_id][0]["properties"]["template"]["containers"][1]["env"] = []
                 return real_set(app_id, container, env, expected_containers=expected_containers)
             az.set_env = racing_set
-            await edit_and_confirm(app, pilot, screen, envs, "SERVER_PORT", "9090")
+            # the reload opens a second review at once, so "back on the env screen" may never be seen
+            await edit_and_confirm(app, pilot, screen, envs, "SERVER_PORT", "9090", back=False)
             assert await wait_until(pilot, lambda: notified(app, "Changed in Azure meanwhile - reloaded"))
             assert await wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
             assert not notified(app, "Saved. New revision")
