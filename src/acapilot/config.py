@@ -32,6 +32,8 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from .util import is_prod
+
 try:  # Python 3.11+
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10
@@ -59,6 +61,7 @@ class Config:
     check_updates: bool = True
     status_refresh: int = 300
     update_source: str = ""
+    team_policy: str = ""
     remember_view: bool = True      # restore filters, sort and selection from the last run
     glyphs: str = "auto"
     columns: list[str] = field(default_factory=list)   # app list columns; empty = by terminal width
@@ -71,12 +74,15 @@ class Config:
     def is_read_only(self, env: str) -> bool:
         """True when writes (restart, shell, secrets) are blocked for this environment."""
         name = (env or "").lower()
+        if self.read_only == DEFAULT_READ_ONLY:
+            return is_prod(env)
         return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in self.read_only)
 
 
 KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int, "shell": str, "exec": str,
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
-              "status_refresh": int, "update_source": str, "remember_view": bool, "glyphs": str, "columns": list,
+              "status_refresh": int, "update_source": str, "team_policy": str, "remember_view": bool,
+              "glyphs": str, "columns": list,
               "theme_preset": str, "theme": dict,
               "pipelines": dict}
 CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
@@ -208,6 +214,7 @@ def load(path: str | None = None) -> Config:
     cfg.check_updates = get("check_updates", _as_bool, cfg.check_updates)
     cfg.status_refresh = max(60, get("status_refresh", int, cfg.status_refresh))
     cfg.update_source = get("update_source", str, cfg.update_source)
+    cfg.team_policy = get("team_policy", str, cfg.team_policy)
     cfg.remember_view = get("remember_view", _as_bool, cfg.remember_view)
     cfg.glyphs = get("glyphs", str, cfg.glyphs)
     cfg.glyphs = cfg.glyphs if cfg.glyphs in CHOICES["glyphs"] else "auto"
@@ -220,6 +227,8 @@ def load(path: str | None = None) -> Config:
     if isinstance(data.get("pipelines"), dict):
         cfg.pipelines = {str(k).strip(): v.strip() for k, v in data["pipelines"].items()
                          if isinstance(v, str) and v.strip()}
+    from .governance import attach
+    attach(cfg, path=cfg.team_policy or None)
     return cfg
 
 
@@ -245,6 +254,8 @@ status_refresh = 300
 check_updates = true
 # Chocolatey source name or URL of the internal feed; empty uses your configured sources.
 update_source = ""
+# Optional shared team policy TOML path; ACAPILOT_POLICY overrides this path.
+team_policy = ""
 # Restore the environment, filters, sort order and selected app from the last run.
 remember_view = true
 # Characters for charts, buttons and scroll bars. "safe" uses only what Consolas / Lucida Console can draw

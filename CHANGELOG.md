@@ -6,6 +6,12 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Governance foundation:** an optional team policy file (`~/.acapilot/team-policy.toml`, `team_policy` in config or
+  `ACAPILOT_POLICY`) that only adds restrictions: team read-only environments, shells off, extra confirmation in
+  production, and AI/MCP allow and deny lists for later features. An invalid policy turns writes off and keeps browsing.
+  A local action audit (`~/.acapilot/audit.jsonl`, `acapilot audit --since 7d`, `:audit`) records time, actor, action,
+  changed field names, policy decision and outcome, never values or tokens. `acapilot doctor` shows the policy.
+
 - **Verify what you download:** every release now has an SBOM (`acapilot-X.Y.Z-sbom.cdx.json`, CycloneDX) and, while
   the repository is public, signed GitHub build provenance for `acapilot.exe`, the zip and the package
   (`gh attestation verify <file> -R andetejas/acapilot`).

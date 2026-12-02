@@ -160,6 +160,7 @@ first.
 ```powershell
 az --version          # check the Azure CLI is installed
 acapilot doctor       # check that everything acapilot needs is in place
+acapilot audit --since 7d  # review recent local action metadata
 acapilot --login      # sign in (runs az login), then exit
 acapilot              # start
 acapilot --mock       # try it with offline sample data, no Azure needed
@@ -178,6 +179,19 @@ see, the ACA log-host TLS handshake, Chocolatey and the update folder (and wheth
 the terminal, and any crash logs. It only reads, never changes anything, and exits with code 1 when something must
 be fixed. It is the
 first thing to run when acapilot does not work for a teammate.
+
+The **Team policy** check reports the policy source and effective restrictions without printing policy contents.
+`acapilot` reads `~/.acapilot/team-policy.toml` (or `team_policy` in config / `ACAPILOT_POLICY`; the older
+`ACAPILOT_TEAM_POLICY` name is also accepted); an explicitly configured but invalid
+or unavailable policy disables mutations while read-only browsing remains available.
+
+### Local action audit
+
+`acapilot audit --since 7d` prints local action metadata; `:audit` opens the same recent history in the TUI.
+The append-only-by-convention JSONL file is `~/.acapilot/audit.jsonl` (`ACAPILOT_AUDIT_PATH` can redirect it).
+It records UTC time, the signed-in actor when available, resource/action, changed field names, policy decision, and
+outcome—not values, shell arguments, tokens, or environment contents. This local file is not tamper-proof and is not a compliance-integrity record.
+Azure Activity Log is complementary; Azure RBAC and Azure Policy remain the server-side authorization controls.
 
 ```text
 ✔ PASS  Azure CLI                2.64.0 at C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd
@@ -423,6 +437,31 @@ theme_preset = "default"                 # default | high-contrast | mono (NO_CO
 
 Other keys: `logs`, `exec`, `shell`, `show_secrets`, `theme`, `pipelines`.
 
+The separate team policy can be provisioned by your organization; acapilot never writes or edits it. For example:
+
+```toml
+read_only = ["*prod*", "*uat*"]
+require_prod_confirmation = true
+allow_shell = false
+
+[ai]
+enabled = false
+allow = ["*"]
+deny = []
+
+[mcp]
+enabled = true
+allow = ["approved-*"]
+deny = ["*-experimental"]
+```
+
+Team read-only patterns and denials only add restrictions; personal config cannot re-enable a team-disabled shell
+or make a team-protected environment writable. Production shell access always asks for confirmation; setting
+`require_prod_confirmation = true` additionally asks before shells in non-production environments. AI/MCP allow/deny
+rules are exposed for integrations to evaluate.
+This is client-side defense in depth, not a replacement for Azure RBAC or Azure Policy. A local administrator can
+change local files, and the audit log is not tamper-proof.
+
 **Characters (`glyphs`):** Consolas and Lucida Console, the usual fonts in the Windows console and on Azure Virtual
 Desktop, cannot draw the thin block characters used for charts, button edges and scroll bars; they show as boxes
 with a question mark. With `glyphs = "safe"` acapilot draws only characters those fonts have (charts use `░▒▓█`,
@@ -470,6 +509,7 @@ acapilot [options]
       --debug [PATH]          Write Azure call diagnostics
       --mock                  Offline sample data
       --doctor                Check the setup and exit (same as: acapilot doctor)
+      audit --since 7d        Show recent local action-audit metadata
       fix-certs [--check]     Make the az CLI trust the CAs Windows trusts (verification stays on)
       export-ca [--output]    Export Windows' trusted CAs to a PEM file
       --login / --logout      Manage the Azure CLI session and exit
