@@ -6,6 +6,9 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **CI fix, one flaky test:** the "changed in Azure meanwhile" test could fail on slow runners because the second
+  review screen opened before the test looked for the env screen. The test no longer waits for that screen.
+
 ## 0.1.19
 
 - **CI fix, snapshots no longer age:** the "69d ago" text in the screen snapshots counted from the real date, so every
