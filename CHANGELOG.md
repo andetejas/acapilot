@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **README refresh:** a new top section, demo captures (triage, logs, compare) and a reorganised guide.
+
 - **Governance foundation:** an optional team policy file (`~/.acapilot/team-policy.toml`, `team_policy` in config or
   `ACAPILOT_POLICY`) that only adds restrictions: team read-only environments, shells off, extra confirmation in
   production, and AI/MCP allow and deny lists for later features. An invalid policy turns writes off and keeps browsing.
