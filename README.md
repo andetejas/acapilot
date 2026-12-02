@@ -300,11 +300,6 @@ Environment names containing `prd`, `prod` or `production` are read-only by defa
 confirmation. Secret values remain masked unless explicitly revealed; set `show_secrets = false` to disable reveal.
 Use `--read-only` to block restarts, shells and secret values everywhere.
 
-`acapilot audit --since 7d` prints local action metadata; `:audit` opens the same history in the UI. The
-append-only-by-convention JSONL file (`~/.acapilot/audit.jsonl`, or `ACAPILOT_AUDIT_PATH`) records the time, actor
-when available, resource/action, changed field names, policy decision and outcome—not values, shell arguments,
-tokens or environment contents. It is not tamper-proof and is not a compliance-integrity record.
-
 See [SECURITY.md](SECURITY.md) for what is stored and masked, release verification, shared-machine install security,
 and vulnerability reporting.
 
@@ -331,13 +326,6 @@ theme_preset = "default"             # default | high-contrast | mono
 
 Other settings include `logs`, `exec`, `shell`, `show_secrets`, `theme` and `pipelines`. `NO_COLOR` selects the
 monochrome theme. `--fresh` starts without restoring the remembered filters, sort or selection.
-
-**Team policy.** Organizations can provision `~/.acapilot/team-policy.toml`, set `team_policy` in config, or use
-`ACAPILOT_POLICY` (the older `ACAPILOT_TEAM_POLICY` is also accepted). Invalid or unavailable explicitly configured
-policy disables mutations but leaves read-only browsing available. Team restrictions and denials only add
-restrictions; personal settings cannot override them. This is client-side defense in depth, not a replacement for
-Azure RBAC or Policy. AI/MCP allow/deny rules are exposed for integrations to evaluate; the core app does not enforce
-them. Policy contents are not printed by `acapilot doctor`.
 
 **Terminal characters.** Consolas and Lucida Console may not draw thin box/chart characters. `glyphs = "safe"` uses
 characters those fonts support; `auto` selects safe glyphs on Windows and Unicode elsewhere. Windows Terminal with
@@ -380,7 +368,6 @@ acapilot [options]
       --version              Print the version
 
 acapilot doctor
-acapilot audit --since 7d
 acapilot fix-certs [--check]
 acapilot export-ca [--output PATH]
 ```
@@ -408,10 +395,6 @@ cache can render immediately while Azure refreshes; it expires after 30 days and
 environment values or secrets. Details, diagnosis and logs load on demand in background workers. If Azure throttles,
 acapilot reduces parallel calls and keeps the last known status. If the live log endpoint is blocked, it falls back
 to `az containerapp logs show` with TLS verification still enabled.
-
-## Configuration
-
-Create a starter file with `acapilot --write-config` (`~/.acapilot/config.toml`). Command-line options override it.
 
 ## Updating
 
