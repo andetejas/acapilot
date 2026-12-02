@@ -72,9 +72,9 @@ class Doctor:
                                 errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **_quiet())
 
     def checks(self) -> Iterator[Check]:
-        for name in ("acapilot", "config", "certificates", "az_cli", "sign_in", "azure_access", "container_apps",
-                     "log_host", "log_token", "chocolatey", "update_source", "folder_permissions", "terminal",
-                     "crash_logs"):
+        for name in ("acapilot", "config", "team_policy", "certificates", "az_cli", "sign_in", "azure_access",
+                     "container_apps", "log_host", "log_token", "chocolatey", "update_source",
+                     "folder_permissions", "terminal", "crash_logs"):
             try:
                 result = getattr(self, f"check_{name}")()
             except Exception as exc:  # a check must never stop the others
@@ -102,6 +102,16 @@ class Doctor:
             return Check("Config file", WARN, f"{path}: " + "; ".join(issues),
                          "acapilot uses the default for these settings until they are fixed.")
         return Check("Config file", PASS, f"{path} ({len(data)} setting{'s' if len(data) != 1 else ''})")
+
+    def check_team_policy(self) -> Check:
+        from . import governance
+        if not hasattr(self.cfg, "governance"):
+            governance.attach(self.cfg)
+        policy = self.cfg.governance
+        if not policy.valid:
+            return Check("Team policy", FAIL, f"{policy.path}: invalid or unavailable; mutations are blocked",
+                         "Restore a valid policy file or correct ACAPILOT_TEAM_POLICY.")
+        return Check("Team policy", INFO, governance.summary(self.cfg))
 
     def check_certificates(self) -> list[Check]:
         out = []

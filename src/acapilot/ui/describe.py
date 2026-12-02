@@ -401,7 +401,7 @@ class DescribeScreen(K9sScreen):
             self._fill_env_and_secrets()
             self._crumbs()
             return
-        if not self.app.guard(self.target.env, "showing secret values"):
+        if not self.app.guard(self.target.env, "showing secret values", resource=self.target.id):
             return
         warning = (f"\n\n⚠  {self.target.env} looks like PRODUCTION." if is_prod(self.target.env) else "")
         message = (f"Show secret values for {self.target.name} ({self.target.env}) on screen?"
@@ -409,19 +409,25 @@ class DescribeScreen(K9sScreen):
 
         def answered(ok: bool | None) -> None:
             if ok:
-                self._load_secrets()
+                event_id = self.app.audit_intent(self.target.id, "secret_read", env=self.target.env,
+                                                 notify=self.call_ui)
+                if event_id:
+                    self._load_secrets(event_id)
         self.app.push_screen(ConfirmScreen(message), answered)
 
     @work(thread=True, exit_on_error=False)
-    def _load_secrets(self) -> None:
+    def _load_secrets(self, event_id: str) -> None:
         try:
             values = self.app.az.list_secrets(self.target.id)
         except Exception as exc:
+            self.app.audit_outcome(event_id, self.target.id, "secret_read", "failed", notify=self.call_ui)
             hint = " (needs Microsoft.App/containerApps/listSecrets/action, e.g. Contributor)" \
                 if "403" in str(exc) or "Authorization" in str(exc) else ""
             self.call_ui(self.app.notify, f"Could not read secrets: {exc}{hint}",
                                       severity="error", timeout=15)
             return
+
+        self.app.audit_outcome(event_id, self.target.id, "secret_read", "succeeded", notify=self.call_ui)
 
         def apply() -> None:
             self.secret_values = values
@@ -489,7 +495,7 @@ class DescribeScreen(K9sScreen):
             self.app.notify("Environment variables are edited on the app's latest configuration. Open describe "
                             "from the apps list instead of a single revision.", severity="warning", timeout=8)
             return False
-        return self.app.guard(self.target.env, "editing environment variables")
+        return self.app.guard(self.target.env, "editing environment variables", resource=self.target.id)
 
     def _selected_env_entry(self) -> tuple[str, dict] | None:
         table = self.query_one("#envs", DataTable)
@@ -552,7 +558,7 @@ class DescribeScreen(K9sScreen):
             self.app.notify("Nothing to undo: only the last environment change of this screen can be reverted.",
                             severity="warning")
             return
-        if not self.app.guard(self.target.env, "editing environment variables"):
+        if not self.app.guard(self.target.env, "editing environment variables", resource=self.target.id):
             return
         container, previous = self.prev_env
 
@@ -569,7 +575,7 @@ class DescribeScreen(K9sScreen):
 
     def _review(self, container: str, build, revert: bool = False) -> None:
         """Show the diff for a change built from the current containers and apply it when confirmed."""
-        if not self.app.guard(self.target.env, "editing environment variables"):
+        if not self.app.guard(self.target.env, "editing environment variables", resource=self.target.id):
             return
         containers = self._app_containers()
         expected_containers = self._template_containers(self.data)   # what the review is built from, all of it
@@ -623,6 +629,14 @@ class DescribeScreen(K9sScreen):
                 return
             current = copy.deepcopy(envedit.find_container(fresh_containers, container).get("env") or [])
             new_env = envedit.find_container(build(fresh_containers), container).get("env") or []
+            event_id = self.app.audit_intent(self.target.id, "edit_environment_variables",
+                                             [change.name for change in envedit.diff(current, new_env)],
+                                             env=self.target.env, notify=self.call_ui)
+            if not event_id:
+                self.call_ui(self._end_save, notify,
+                             "Could not record change intent; environment variables were not changed.",
+                             severity="error", timeout=12)
+                return
             self._write_env(container, new_env, fresh_containers)
         except envedit.EnvEditError as exc:
             self.call_ui(self._end_save, notify, str(exc), severity="error", timeout=10)
@@ -630,8 +644,14 @@ class DescribeScreen(K9sScreen):
         except Exception as exc:
             text = str(exc)
             if uncertain is not None and isinstance(exc, uncertain):
+                if "event_id" in locals():
+                    self.app.audit_outcome(event_id, self.target.id, "edit_environment_variables", "uncertain",
+                                           notify=self.call_ui)
                 self.call_ui(self._end_save, self._uncertain)
                 return
+            if "event_id" in locals():
+                self.app.audit_outcome(event_id, self.target.id, "edit_environment_variables", "failed",
+                                       notify=self.call_ui)
             if "Changed in Azure meanwhile" in text:
                 try:
                     fresh = self.app.az.app(self.target.id)
@@ -646,6 +666,8 @@ class DescribeScreen(K9sScreen):
                          f"Could not save environment variables: {text}.{hint} Nothing was changed.",
                          severity="error", timeout=15)
             return
+        self.app.audit_outcome(event_id, self.target.id, "edit_environment_variables", "succeeded",
+                               notify=self.call_ui)
         try:
             data = self.app.az.app(self.target.id)
         except Exception:

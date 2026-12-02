@@ -11,6 +11,7 @@ import time
 from textual import work
 from textual.worker import get_current_worker
 
+from .. import azure as azure_module
 from ..models import AppInfo
 from ..util import _p, is_prod
 from . import operations as ops
@@ -169,7 +170,7 @@ class OperationFlows:
             state = "running" if wanted == "start" else "stopped"
             self.app.notify(f"{target.name} is already {state}; nothing to {wanted}", timeout=5)
             return
-        if not self.app.guard(target.env, "starting" if action == "start" else "stopping"):
+        if not self.app.guard(target.env, "starting" if action == "start" else "stopping", resource=target.id):
             return
         if self.refuse_if_busy(target.id, target.name):
             return
@@ -182,12 +183,14 @@ class OperationFlows:
                 self.refuse_if_busy(app_id, name)
                 return
             self.app.operation_changed(app_id)
-            self._run_power(app_id, name, action)
+            self._run_power(app_id, name, action, target.env)
         self.app.push_screen(ConfirmScreen(power_prompt(target, action)), confirmed)
 
     def confirm_restart(self, target: AppInfo, revision: str, baseline: list[str] | None = None,
                         baseline_restarts: int = 0, active: bool = True) -> None:
         """Ask, then restart `revision`. baseline None: the current replicas are read from Azure first."""
+        if not self.app.guard(target.env, "restarting a revision", resource=target.id):
+            return
         if self.refuse_if_busy(target.id, target.name):
             return
         app_id, name = target.id, target.name
@@ -199,7 +202,7 @@ class OperationFlows:
                 self.refuse_if_busy(app_id, name)
                 return
             self.app.operation_changed(app_id)
-            self._run_restart(app_id, revision, baseline is None)
+            self._run_restart(app_id, revision, baseline is None, target.env)
         self.app.push_screen(ConfirmScreen(restart_prompt(target, revision, active)), confirmed)
 
     # ---- workers
@@ -212,7 +215,7 @@ class OperationFlows:
             pass   # the app is shutting down
 
     @work(thread=True, group="operation", exit_on_error=False)
-    def _run_restart(self, app_id: str, revision: str, read_baseline: bool) -> None:
+    def _run_restart(self, app_id: str, revision: str, read_baseline: bool, env: str) -> None:
         az, op = self.app.az, self.operations.get(app_id)
         if op is None:
             return
@@ -229,11 +232,20 @@ class OperationFlows:
             op.message = f"restarting {revision} · new replica 0/{max(1, len(op.baseline))} ready…"
             self._op_report(app_id)
         try:
+            event_id = self.app.audit_intent(app_id, "restart", env=env, notify=self.app.call_from_thread)
+            if not event_id:
+                ops.fail(op, "restart aborted: local audit intent could not be recorded")
+                self._op_report(app_id, op.message, "error", timeout=15)
+                return
             az.restart_revision(app_id, revision)
         except Exception as exc:
+            if "event_id" in locals():
+                result = "uncertain" if isinstance(exc, azure_module.AzureWriteUncertain) else "failed"
+                self.app.audit_outcome(event_id, app_id, "restart", result, notify=self.app.call_from_thread)
             ops.fail(op, f"restart failed: {exc}")
             self._op_report(app_id, op.message, "error", timeout=15)
             return
+        self.app.audit_outcome(event_id, app_id, "restart", "succeeded", notify=self.app.call_from_thread)
         if op.running:
             op.message = f"restart accepted · waiting for new ready replicas ({revision})"
         self._op_report(app_id, op.message, timeout=8)
@@ -243,16 +255,25 @@ class OperationFlows:
             pass
 
     @work(thread=True, group="operation", exit_on_error=False)
-    def _run_power(self, app_id: str, name: str, action: str) -> None:
+    def _run_power(self, app_id: str, name: str, action: str, env: str) -> None:
         op = self.operations.get(app_id)
         if op is None:
             return
         try:
+            event_id = self.app.audit_intent(app_id, action, env=env, notify=self.app.call_from_thread)
+            if not event_id:
+                ops.fail_power(op, "local audit intent could not be recorded")
+                self._op_report(app_id, op.message, "error", timeout=15)
+                return
             (self.app.az.start_app if action == "start" else self.app.az.stop_app)(app_id)
         except Exception as exc:
+            if "event_id" in locals():
+                result = "uncertain" if isinstance(exc, azure_module.AzureWriteUncertain) else "failed"
+                self.app.audit_outcome(event_id, app_id, action, result, notify=self.app.call_from_thread)
             ops.fail_power(op, str(exc))
             self._op_report(app_id, op.message, "error", timeout=15)
             return
+        self.app.audit_outcome(event_id, app_id, action, "succeeded", notify=self.app.call_from_thread)
         self._op_report(app_id, f"{action} accepted for {name}; waiting for Azure", timeout=6)
         try:
             self.app.call_from_thread(self.ensure_operation_watch, app_id)
