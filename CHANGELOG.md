@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.29
+
 - **Releases survive a failed tag push:** the version job retries the tag push, and running it again after a lost
   tag creates the missing tag and starts the release (0.1.28 lost its tag once).
 
@@ -466,6 +468,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
