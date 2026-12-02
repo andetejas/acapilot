@@ -15,6 +15,8 @@
   <a href="https://github.com/andetejas/acapilot/actions/workflows/ci.yml"><img src="https://github.com/andetejas/acapilot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/andetejas/acapilot/actions/workflows/release.yml"><img src="https://github.com/andetejas/acapilot/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
   <a href="https://github.com/andetejas/acapilot/releases/latest"><img src="https://img.shields.io/github/v/release/andetejas/acapilot" alt="Latest release"></a>
+  <a href="https://github.com/andetejas/acapilot/actions/workflows/codeql.yml"><img src="https://github.com/andetejas/acapilot/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/andetejas/acapilot"><img src="https://api.scorecard.dev/projects/github.com/andetejas/acapilot/badge" alt="OpenSSF Scorecard"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
 </p>
 

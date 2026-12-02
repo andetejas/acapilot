@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- README badges for CodeQL and the OpenSSF Scorecard.
+
 ## 0.1.26
 
 - **Releases are made in the owner's name:** the release commit and tag no longer come from `github-actions[bot]`. An
