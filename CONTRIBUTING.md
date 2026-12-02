@@ -17,6 +17,12 @@ python -m pytest -q            # or: python -m pytest -n 4  (parallel, about 4x 
 python -m ruff check src tests
 ```
 
+## Git hooks and identity
+
+Run `sh scripts/install-hooks.sh` (or `.\scripts\install-hooks.ps1` on Windows) once per clone. The commit hook
+rejects tool, assistant or bot signatures in messages and any author email that is not your GitHub noreply address
+(`<id>+<username>@users.noreply.github.com`). The same check runs on pull requests as the `hygiene` job.
+
 ## Making a change
 
 1. Branch from the latest `main` and keep the change focused.

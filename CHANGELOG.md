@@ -6,6 +6,9 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Maintainer kit:** `RELEASING.md`, a `docs/` index and roadmap, git hooks and a `hygiene` pull request check that
+  reject tool or bot signatures and non-noreply author emails.
+
 ## 0.1.24
 
 - Automated release from merged main changes.
