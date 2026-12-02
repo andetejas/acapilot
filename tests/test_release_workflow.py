@@ -76,3 +76,11 @@ def test_sbom_keeps_its_serial_number_for_the_attestation():
     commands = [line for line in text.splitlines() if "cyclonedx-py" in line and not line.lstrip().startswith("#")]
     assert commands and not any("--output-reproducible" in line for line in commands)
     assert "serialNumber" in text   # the build job checks the field before the publish job needs it
+
+
+def test_release_commit_is_made_in_the_owners_name_and_can_use_a_deploy_key():
+    text = (ROOT / ".github" / "workflows" / "version-on-main.yml").read_text(encoding="utf-8")
+    assert "git config user.email '95622126+andetejas@users.noreply.github.com'" in text
+    assert "git config user.name 'github-actions[bot]'" not in text
+    assert "ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}" in text   # empty secret = the workflow token, as before
+    assert "gh workflow run release.yml" in text                  # tag pushes of a [skip ci] commit do not start it

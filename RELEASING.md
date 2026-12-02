@@ -40,6 +40,11 @@ The release also has `acapilot-X.Y.Z-sbom.cdx.json`, a CycloneDX list of every p
 
 - Optional secrets `INTERNAL_FEED_URL` and `INTERNAL_FEED_API_KEY` (Settings > Secrets and variables > Actions) publish
   the package to a private Chocolatey feed. Nothing is pushed to public feeds.
+- Optional secret `RELEASE_DEPLOY_KEY`: when set, the version job pushes the release commit and tag with this SSH deploy
+  key, in the owner's name (not a bot's). That lets the `main` ruleset require pull requests and checks while still
+  allowing the release commit, because a deploy key can be a bypass actor and the Actions token cannot. Create it
+  with `scripts/setup-release-key.ps1`, then run `scripts/apply-settings.ps1 -Strict`.
+- `scripts/apply-settings.ps1` re-applies the repository settings and rulesets (run `-DryRun` first).
 
 ## Do not
 

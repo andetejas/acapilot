@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Releases are made in the owner's name:** the release commit and tag no longer come from `github-actions[bot]`. An
+  optional deploy key (`RELEASE_DEPLOY_KEY`) lets `main` require pull requests and checks while releases still work.
+  New scripts `setup-release-key.ps1` and `apply-settings.ps1` set this up from your own computer.
+
 - **Maintainer kit:** `RELEASING.md`, a `docs/` index and roadmap, git hooks and a `hygiene` pull request check that
   reject tool or bot signatures and non-noreply author emails.
 
