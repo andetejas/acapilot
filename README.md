@@ -257,6 +257,7 @@ container state, recent Azure system events, and up to 300 recent output lines f
 prioritizes restarted and not-ready replicas and reads them in parallel. Findings cover common issues such as image
 pull failures, out-of-memory exits, unreadable Key Vault references, wrong ingress ports, failing probes, crash loops,
 capacity or quota problems, and unpinned images.
+When optional AI is enabled, `A` asks the configured provider to explain the same evidence after a confirmation.
 
 Findings show evidence, confidence and next steps. **HIGH** means Azure state/configuration or multiple evidence
 types agree; **MEDIUM** means Azure events or a large timestamped log window; **LOW** means sparse or untimestamped
@@ -359,6 +360,57 @@ Use `acapilot export-ca` to export without configuring, or supply an approved PE
 activity-log entries for apps on screen; pipelines show `CI` and managed identities `MI`. Use `[pipelines]` to map a
 service-principal GUID (or its first eight characters) to a readable pipeline name.
 
+### AI explanation (optional)
+
+Off by default. When enabled, `A` on the diagnosis screen (`w`) asks an AI model to explain the same evidence the
+rules already found. It asks for confirmation first, the answer is marked **unverified**, and the model can never run
+an action.
+
+**Where to change it.** Everything is in your config file, `~/.acapilot/config.toml` (create it with
+`acapilot --write-config`, or point to another file with `--config`). Edit the file and restart acapilot; mistakes
+such as a misspelt setting or a provider other than `ollama` / `groq` are reported by `acapilot doctor` and the
+defaults are used instead.
+
+```toml
+[ai]
+enabled = true                       # false (default) = the A key does nothing
+provider = "ollama"                  # ollama | groq
+
+[ai.ollama]
+url = "http://localhost:11434"       # http or https; no user name or password in the URL
+model = "llama3.1"                   # a model you have pulled; list them with: ollama list
+
+[ai.groq]
+model = "openai/gpt-oss-120b"        # a model name from your Groq account
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[ai] enabled` | `false` | Opt in. Nothing is sent anywhere while this is `false`. |
+| `[ai] provider` | `"ollama"` | Which provider the `A` key uses: `ollama` (local or your own server) or `groq` (cloud). |
+| `[ai.ollama] url` | `http://localhost:11434` | Address of the Ollama server. Change it to use a shared server, for example `https://ollama.example.invalid`. |
+| `[ai.ollama] model` | `"your-local-model"` | The model to ask. Set the name of a model you have pulled; the default is only a placeholder and will fail at the server. |
+| `[ai.groq] model` | `openai/gpt-oss-120b` | The Groq model to ask. |
+| `GROQ_API_KEY` (environment variable) | none | The Groq key. Set it in your user environment (PowerShell: `setx GROQ_API_KEY "..."`, then open a new terminal). It is never read from `config.toml`, so it cannot be committed by accident. |
+
+**What is sent.** A small, cleaned summary: the app name, environment and status, the latest and ready revision names,
+up to 12 findings with their title, detail and up to 6 short evidence lines each, and notes about what could not be read.
+Passwords, tokens, keys and connection strings are masked and every field is cut to a short length first. Never sent:
+the app's raw configuration or revision templates, environment variable values, secrets, or full logs. With Ollama on
+`localhost` nothing leaves your machine; with Groq (or an Ollama server elsewhere) the summary goes to that service, so
+check that it is allowed for your data.
+
+**Team policy.** A team policy file can block AI for everyone or limit it to named providers
+(`[ai] enabled = false`, or `allow = ["ollama"]` / `deny = ["groq"]`; deny wins). A policy can only restrict: it can
+not turn AI on when your own config has it off. See the team policy section above.
+
+**Changing it later (for maintainers).** Settings and defaults live in `src/acapilot/config.py` (`AIConfig`, the sample
+config text and the `[ai]` checks). Provider code lives in `src/acapilot/ai.py`: the Groq endpoint
+(`GroqProvider.endpoint`), the request timeout (`TIMEOUT`, 90 seconds), the size limits (`MAX_TEXT`, `MAX_ITEMS`), the
+instructions sent to the model (`SYSTEM_PROMPT`) and the list of providers (`create_provider`). To add a provider,
+add a class in `ai.py`, add its name in `create_provider` and in the `[ai]` checks in `config.py`, add its keys to
+`AIConfig` and the sample config, and document it here.
+
 ### Command-line reference
 
 ```text
@@ -412,6 +464,9 @@ cache can render immediately while Azure refreshes; it expires after 30 days and
 environment values or secrets. Details, diagnosis and logs load on demand in background workers. If Azure throttles,
 acapilot reduces parallel calls and keeps the last known status. If the live log endpoint is blocked, it falls back
 to `az containerapp logs show` with TLS verification still enabled.
+
+Optional AI: a confirmed request (`A` on the diagnosis screen) sends a minimized, sanitized evidence summary to the
+configured Ollama or Groq provider. AI is off by default, the output is advisory, and no action can be triggered by it.
 
 ## Updating
 

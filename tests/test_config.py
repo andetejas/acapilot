@@ -108,4 +108,7 @@ def test_validation_keys_match_the_config_dataclass():
               if f.name not in internal}
     assert set(fields) == set(config_mod.KNOWN_KEYS)
     for key, kind in config_mod.KNOWN_KEYS.items():
+        if key == "ai":   # a [ai] table in the file, a dataclass in Config
+            assert kind is dict and str(fields[key]) == "AIConfig"
+            continue
         assert str(fields[key]).split("[")[0] == kind.__name__, key

@@ -35,6 +35,7 @@ a = Analysis(
         "acapilot.detectors",
         "acapilot.azure",
         "acapilot.backend",
+        "acapilot.ai",
         "acapilot.config",
         "acapilot.audit",
         "acapilot.governance",

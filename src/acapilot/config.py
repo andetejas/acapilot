@@ -18,6 +18,17 @@ Everything is optional. Command line flags always win over the file.
     columns = []                # app list columns to show (status env name replicas image deployed deployer detail);
                                 # empty means automatic by terminal width
 
+    [ai]
+    enabled = false             # opt in before sending sanitized diagnosis evidence to an AI provider
+    provider = "ollama"         # ollama | groq
+
+    [ai.ollama]
+    url = "http://localhost:11434"
+    model = "your-local-model"
+
+    [ai.groq]
+    model = "openai/gpt-oss-120b"
+
     [theme]
     label = "#f0a45d"
     border = "#2f81f7"
@@ -47,6 +58,15 @@ DEFAULT_READ_ONLY = ["*prd*", "*prod*", "*production*"]
 
 
 @dataclass
+class AIConfig:
+    enabled: bool = False
+    provider: str = "ollama"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "your-local-model"
+    groq_model: str = "openai/gpt-oss-120b"
+
+
+@dataclass
 class Config:
     env: str = ""
     subscriptions: list[str] = field(default_factory=list)
@@ -66,6 +86,7 @@ class Config:
     glyphs: str = "auto"
     columns: list[str] = field(default_factory=list)   # app list columns; empty = by terminal width
     theme_preset: str = ""   # "" = default, or mono when NO_COLOR is set
+    ai: AIConfig = field(default_factory=AIConfig)
     theme: dict = field(default_factory=dict)
     pipelines: dict = field(default_factory=dict)   # {service principal GUID or its first 8 characters: name}
     path: str = ""
@@ -83,7 +104,7 @@ KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int
               "logs": str, "ca_bundle": str, "read_only": list, "show_secrets": bool, "check_updates": bool,
               "status_refresh": int, "update_source": str, "team_policy": str, "remember_view": bool,
               "glyphs": str, "columns": list,
-              "theme_preset": str, "theme": dict,
+              "theme_preset": str, "theme": dict, "ai": dict,
               "pipelines": dict}
 CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
            "glyphs": ("auto", "unicode", "safe"),
@@ -150,6 +171,24 @@ def check(data: dict) -> list[str]:
             issues.extend(column_issues(value))
         elif key in CHOICES and value not in CHOICES[key]:
             issues.append(f"'{key}' should be one of {', '.join(CHOICES[key])}, not {value!r}")
+    ai = data.get("ai", {})
+    if isinstance(ai, dict):
+        if set(ai) - {"enabled", "provider", "ollama", "groq"}:
+            issues.append("'[ai]' has unknown settings")
+        if "enabled" in ai and not isinstance(ai["enabled"], bool):
+            issues.append("'[ai].enabled' should be true or false")
+        if "provider" in ai and ai["provider"] not in ("ollama", "groq"):
+            issues.append("'[ai].provider' should be 'ollama' or 'groq'")
+        for name, allowed in (("ollama", {"url", "model"}), ("groq", {"model"})):
+            section = ai.get(name, {})
+            if not isinstance(section, dict):
+                issues.append(f"'[ai.{name}]' should be a table")
+                continue
+            if set(section) - allowed:
+                issues.append(f"'[ai.{name}]' has unknown settings")
+            for key, value in section.items():
+                if key in allowed and not isinstance(value, str):
+                    issues.append(f"'[ai.{name}].{key}' should be text in quotes")
     return issues
 
 
@@ -221,6 +260,21 @@ def load(path: str | None = None) -> Config:
     cfg.columns = get("columns", lambda v: [str(x) for x in _as_list(v)], cfg.columns)
     cfg.theme_preset = get("theme_preset", str, cfg.theme_preset)
     cfg.theme_preset = cfg.theme_preset if cfg.theme_preset in CHOICES["theme_preset"] else ""
+    ai_data = data.get("ai", {})
+    if isinstance(ai_data, dict):
+        ollama = ai_data.get("ollama", {})
+        groq = ai_data.get("groq", {})
+        if not isinstance(ollama, dict):
+            ollama = {}
+        if not isinstance(groq, dict):
+            groq = {}
+        cfg.ai = AIConfig(
+            enabled=ai_data.get("enabled") if isinstance(ai_data.get("enabled"), bool) else False,
+            provider=ai_data.get("provider") if ai_data.get("provider") in ("ollama", "groq") else "ollama",
+            ollama_url=ollama.get("url") if isinstance(ollama.get("url"), str) else "http://localhost:11434",
+            ollama_model=ollama.get("model") if isinstance(ollama.get("model"), str) else "your-local-model",
+            groq_model=groq.get("model") if isinstance(groq.get("model"), str) else "openai/gpt-oss-120b",
+        )
     if not isinstance(data.get("theme", {}), dict):
         data["theme"] = {}
     cfg.theme = dict(data.get("theme", {}))
@@ -266,6 +320,17 @@ glyphs = "auto"          # auto | unicode | safe
 # columns = ["status", "env", "name", "replicas", "detail"]
 # Colour preset, applied before [theme]. With NO_COLOR set and no preset here, mono is used.
 # theme_preset = "default"   # default | high-contrast | mono
+
+[ai]
+enabled = false
+provider = "ollama"         # ollama | groq
+
+[ai.ollama]
+url = "http://localhost:11434"
+model = "your-local-model"  # run `ollama pull <model>` first
+
+[ai.groq]
+model = "openai/gpt-oss-120b"
 
 [theme]
 # Any colour can be changed. Keys: label value key action scope alert ok border warn deploying stopped muted
