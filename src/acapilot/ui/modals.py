@@ -50,6 +50,7 @@ class HelpScreen(ModalScreen):
                         ("a", "show inactive revisions too"), ("n", "recent notifications"), ("r", "refresh"),
                         ("esc", "back"))),
         ("Why failing?", (("l", "logs of the container behind the top finding"),
+                          ("A", "ask the configured AI provider to explain sanitized evidence (optional)"),
                           ("y", "copy the report for a ticket or chat"), ("r", "check again"), ("esc", "back"))),
         ("Metrics", (("1 / 2 / 3", "last hour / 6 hours / 24 hours"), ("r", "read again"), ("esc", "back"))),
         ("Compare", (("a", "show every item / only differences"), ("s", "swap sides"),

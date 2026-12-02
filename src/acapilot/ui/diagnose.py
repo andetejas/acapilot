@@ -10,6 +10,7 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Static
 
+from .. import ai as ai_mod
 from .. import detectors as dt
 from .. import evidence as ev
 from .. import masking
@@ -21,6 +22,7 @@ from ..models import AppInfo
 from ..util import _p
 from .chrome import K9sScreen
 from .logs import LogScreen
+from .modals import ConfirmScreen
 
 BADGE = {CRITICAL: ("CRITICAL", f"bold black on {C_ALERT}"), WARNING: ("WARNING", f"bold black on {C_WARN}"),
          INFO: ("INFO", f"bold black on {C_KEY}"), OK: ("OK", f"bold black on {C_OK}")}
@@ -149,11 +151,13 @@ def collect(az, app: AppInfo, buffer: ev.SessionBuffer | None = None) -> dict:
 
 class DiagnoseScreen(K9sScreen):
     AUTO_FOCUS = "#diag-scroll"
-    HINTS = (("l", "Logs of culprit"), ("y", "Copy report"), ("r", "Re-check"), ("esc", "Back"))
+    HINTS = (("l", "Logs of culprit"), ("A", "AI explain"), ("y", "Copy report"),
+             ("r", "Re-check"), ("esc", "Back"))
     HELP_SECTION = "Why failing?"
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("l", "logs", "Logs"),
+        Binding("A", "ai_explain", "AI explanation"),
         Binding("y", "copy_report", "Copy report"),
         Binding("r", "reload", "Re-check"),
     ]
@@ -163,6 +167,9 @@ class DiagnoseScreen(K9sScreen):
         self.target = target
         self.findings: list[Finding] = []
         self.checked = ""
+        self.ai_result: ai_mod.Diagnosis | None = None
+        self.ai_error = ""
+        self.ai_loading = False
         self._base: dict | None = None      # Azure state from the last full check, reused by log polls
         self._targets: list = []
         self.detectors: list[dt.Detector] | None = None   # Azure's own diagnostics; None until read
@@ -276,6 +283,8 @@ class DiagnoseScreen(K9sScreen):
 
     def _show(self, findings: list[Finding], checked: str, polled: bool = False) -> None:
         self.findings, self.checked = findings, checked
+        if polled:
+            self.ai_result = None
         t = Text()
         logs_hint_shown = False
         for f in findings:
@@ -298,6 +307,21 @@ class DiagnoseScreen(K9sScreen):
                 t.append(f"   press l for the logs of {f.target[2]} in {f.target[1]}\n", style=f"bold {C_KEY}")
             t.append("\n")
         t.append_text(detector_text(self.detectors, self.detector_error))
+        if self.ai_loading:
+            t.append("AI assist · requesting explanation…\n", style=f"bold {C_KEY}")
+        elif self.ai_error:
+            t.append(f"AI assist unavailable · {self.ai_error}\n", style=f"bold {C_ALERT}")
+        elif self.ai_result:
+            result = self.ai_result
+            t.append("AI ASSIST · UNVERIFIED · cross-check against the evidence above\n", style=f"bold {C_KEY}")
+            t.append(f"Problem: {result.problem}\nFailure point: {result.failure_point}\n"
+                     f"Probable cause ({result.confidence} confidence): {result.probable_cause}\n")
+            for title, items in (("Evidence", result.evidence), ("Missing or suspicious", result.missing_or_suspicious),
+                                 ("Next checks", result.next_checks)):
+                if items:
+                    t.append(f"{title}:\n", style="bold")
+                    for item in items:
+                        t.append(f"  • {item}\n")
         self.query_one("#diag", Static).update(t)
         problems = [f for f in findings if f.severity in (CRITICAL, WARNING)]
         self.set_frame("why", self.target.name, len(problems))
@@ -308,7 +332,62 @@ class DiagnoseScreen(K9sScreen):
         self.refresh_chrome()
 
     # ---- actions
+    def action_ai_explain(self) -> None:
+        config = self.app.config.ai
+        if not config.enabled:
+            self.app.notify("AI is disabled. Set [ai].enabled = true in your config to opt in.",
+                            severity="warning", timeout=8)
+            return
+        from .. import governance
+        if not governance.allows_integration(self.app.config, "ai", config.provider):
+            self.app.notify(f"AI ({config.provider}) is blocked by team policy ([ai] in the team policy file).",
+                            severity="warning", timeout=8)
+            return
+        if not self.findings or not self._base:
+            self.app.notify("Wait for the evidence-based diagnosis to finish first.", severity="warning")
+            return
+        provider = ai_mod.provider_name(config)
+        self.app.push_screen(
+            ConfirmScreen(f"Send a minimized diagnosis summary and sanitized evidence excerpts to {provider}?\n\n"
+                          "Review logs before sending. AI output is advisory only and cannot run actions."),
+            self._ai_confirmed,
+        )
+
+    def _ai_confirmed(self, confirmed: bool | None) -> None:
+        if not confirmed:
+            return
+        packet = ai_mod.evidence_packet(self.target, self.findings, self._base or {})
+        self.ai_result, self.ai_error, self.ai_loading = None, "", True
+        self._show(self.findings, self.checked)
+        self._request_ai(packet)
+
+    @work(thread=True, exclusive=True, group="ai-diagnosis", exit_on_error=False)
+    def _request_ai(self, packet: dict) -> None:
+        try:
+            provider = ai_mod.create_provider(self.app.config.ai)
+            result = provider.diagnose(packet)
+        except ai_mod.AIError as exc:
+            self.app.call_from_thread(self._ai_failed, str(exc))
+        except Exception:
+            self.app.call_from_thread(
+                self._ai_failed, "Unexpected provider error; deterministic findings are unchanged.")
+        else:
+            self.app.call_from_thread(self._ai_received, result)
+
+    def _ai_failed(self, message: str) -> None:
+        if self.app.screen is not self:
+            return
+        self.ai_loading, self.ai_error = False, message
+        self._show(self.findings, self.checked)
+
+    def _ai_received(self, result: ai_mod.Diagnosis) -> None:
+        if self.app.screen is not self:
+            return
+        self.ai_loading, self.ai_result = False, result
+        self._show(self.findings, self.checked)
+
     def action_reload(self) -> None:
+        self.ai_result, self.ai_error = None, ""
         self._message("checking again…")
         self.detectors, self.detector_error = None, ""
         self.load()
