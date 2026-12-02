@@ -64,6 +64,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not read the message of $env:TRIGGER_SHA." }
           # A manual run on a tip that is already a release commit (or any [skip ci] commit) must not bump again.
           if (($message -join "`n") -match '\[skip ci\]') {
+            # Recovery: the release commit reached main but its tag did not (a failed tag push). Create the tag at that
+            # commit and start the release; otherwise there is nothing to do.
+            $firstLine = (($message -join "`n") -split "`n")[0]
+            $lostTag = "v$current"
+            if ($firstLine -eq "chore: release $lostTag [skip ci]" -and -not (git ls-remote --tags origin "refs/tags/$lostTag")) {
+              Write-Host "Release commit for $lostTag has no tag; creating it."
+              git tag -a $lostTag -m "Release $lostTag" $env:TRIGGER_SHA
+              $pushed = $false
+              foreach ($try in 1..3) {
+                git push origin $lostTag
+                if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+                Start-Sleep -Seconds (5 * $try)
+              }
+              if (-not $pushed) { throw "Could not push tag $lostTag after 3 tries." }
+              gh workflow run release.yml --ref $lostTag
+              exit $LASTEXITCODE
+            }
             Write-Host "Nothing to release: the tip of main is already a release commit."
             exit 0
           }
@@ -103,5 +120,16 @@ jobs:
           git commit -m "chore: release v$nextText [skip ci]"
           git tag -a $tag -m "Release $tag"
           git push origin HEAD:main
-          git push origin $tag
+          if ($LASTEXITCODE -ne 0) { throw "Could not push the release commit to main." }
+          # A tag push can fail for a moment on GitHub's side; try again before giving up. If it still fails, run this
+          # workflow again by hand (Actions > Version and release): it then creates the missing tag.
+          $pushed = $false
+          foreach ($try in 1..3) {
+            git push origin $tag
+            if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+            Write-Host "Tag push failed (try $try of 3)."
+            Start-Sleep -Seconds (5 * $try)
+          }
+          if (-not $pushed) { throw "Could not push tag $tag. Run 'Version and release' again to create it." }
           gh workflow run release.yml --ref $tag
+          if ($LASTEXITCODE -ne 0) { throw "Could not start the release for $tag. Run the Release workflow by hand for that tag." }

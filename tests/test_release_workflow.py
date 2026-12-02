@@ -90,3 +90,9 @@ def test_release_can_be_started_by_hand_but_never_twice_for_a_release_commit():
     text = (ROOT / ".github" / "workflows" / "version-on-main.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch:" in text and "github.ref == 'refs/heads/main'" in text
     assert "Nothing to release" in text   # a manual run on a release commit exits before bumping
+
+
+def test_a_failed_tag_push_is_retried_and_a_missing_tag_is_recovered():
+    text = (ROOT / ".github" / "workflows" / "version-on-main.yml").read_text(encoding="utf-8")
+    assert "foreach ($try in 1..3)" in text and "git push origin $tag" in text
+    assert "has no tag; creating it" in text   # re-running the job after a lost tag repairs it
