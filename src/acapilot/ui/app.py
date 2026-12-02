@@ -33,7 +33,7 @@ from ..branding import (
 )
 from ..models import AppInfo
 from ..terminal import _flush_console_input, native_copy, open_in_new_terminal
-from ..util import _p, is_prod
+from ..util import _p
 from .apps import AppsScreen
 from .chrome import K9sScreen, Pet
 from .compare import start_compare
@@ -157,7 +157,10 @@ class Acapilot(App):
     def __init__(self, az, env: str, subscriptions: list[str], refresh: int, parallel: int,
                  shell: str, mock: bool, exec_mode: str = "auto", config=None) -> None:
         from ..config import Config
+        from ..governance import attach
         config = config or Config()
+        if not hasattr(config, "governance"):
+            attach(config)
         glyphs.configure(config.glyphs)   # before super().__init__, which picks the driver class
         super().__init__()
         self.config = config
@@ -525,16 +528,76 @@ class Acapilot(App):
 
     # ---- safety
     def is_read_only(self, env: str) -> bool:
-        return self.config.is_read_only(env)
+        from ..governance import denied
+        return bool(denied(self.config, env, "restart"))
 
-    def guard(self, env: str, what: str) -> bool:
+    def guard(self, env: str, what: str, action: str = "", resource: str = "") -> bool:
         """Block writes in protected environments (prod by default). True means 'go ahead'."""
-        if self.is_read_only(env):
-            self.notify(f"{env} is read-only in your config, so {what} is blocked here.\n"
-                        f"Change read_only in {self.config.path or 'your config file'} to allow it.",
+        from .. import audit, governance
+        action = action or {
+            "restarting a revision": "restart",
+            "starting": "start",
+            "stopping": "stop",
+            "opening a shell": "shell",
+            "editing environment variables": "edit_environment_variables",
+            "showing secret values": "secret_read",
+        }.get(what, "")
+        if not action:
+            if self.is_read_only(env):
+                self.notify(f"{env} is read-only in your config, so {what} is blocked here.",
+                            severity="warning", timeout=10)
+                return False
+            return True
+        reason = governance.denied(self.config, env, action)
+        if reason:
+            if action in governance.AUDITABLE_ACTIONS:
+                try:
+                    audit.blocked(resource, action, actor=getattr(self, "user_name", ""))
+                except OSError:
+                    self.notify("Could not write the local audit log; the blocked attempt could not be recorded.",
+                                severity="error", timeout=10)
+            self.notify(f"{env} is protected by policy, so {what} is blocked here. {reason}",
                         severity="warning", timeout=10)
             return False
         return True
+
+    def audit_intent(self, app_id: str, action: str, changed_fields=(), env: str = "", notify=None) -> str | None:
+        """Write intent before the remote action; an audit failure prevents the mutation."""
+        from .. import audit, governance
+
+        def report(message: str, severity: str, timeout: int) -> None:
+            if notify:
+                notify(self.notify, message, severity=severity, timeout=timeout)
+            else:
+                self.notify(message, severity=severity, timeout=timeout)
+
+        reason = governance.denied(self.config, env, action)
+        if reason:
+            try:
+                audit.blocked(app_id, action, actor=getattr(self, "user_name", ""))
+            except OSError:
+                report("Could not write the local audit log; the blocked attempt could not be recorded.",
+                       "error", 10)
+            message = f"{env} is protected by policy; {action} was blocked. {reason}"
+            report(message, "warning", 10)
+            return None
+        try:
+            return audit.intent(app_id, action, changed_fields, actor=getattr(self, "user_name", ""))
+        except OSError as exc:
+            message = f"Could not write the local audit log; {action} was not attempted ({type(exc).__name__})."
+            report(message, "error", 12)
+            return None
+
+    def audit_outcome(self, event_id: str, app_id: str, action: str, result: str, notify=None) -> None:
+        from .. import audit
+        try:
+            audit.outcome(event_id, app_id, action, result, actor=getattr(self, "user_name", ""))
+        except OSError:
+            message = f"{action} was attempted, but its completion could not be written to the local audit log."
+            if notify:
+                notify(self.notify, message, severity="error", timeout=15)
+            else:
+                self.notify(message, severity="error", timeout=15)
 
     def context_for(self, app: AppInfo | None) -> str:
         """Subscription name of the selected app, like the context line in k9s."""
@@ -592,9 +655,10 @@ class Acapilot(App):
 
     def exec_into(self, app: AppInfo, revision: str, replica: str, cname: str, inline: bool = False,
                   confirmed: bool = False) -> None:
-        if not self.guard(app.env, "opening a shell"):
+        if not self.guard(app.env, "opening a shell", "shell", app.id):
             return
-        if is_prod(app.env) and not confirmed:
+        from .. import governance
+        if governance.requires_shell_confirmation(self.config, app.env) and not confirmed:
             from .modals import ConfirmScreen
             from .restart import production_warning
 
@@ -616,19 +680,32 @@ class Acapilot(App):
         if not shutil.which("az"):
             self.notify("Azure CLI (az) not found on PATH", severity="error")
             return
+        event_id = self.audit_intent(app.id, "shell", env=app.env)
+        if not event_id:
+            return
         if mode in ("auto", "window"):
             try:
                 where = open_in_new_terminal(f"{app.name} ({app.env})", ["az", *args])
+                self.audit_outcome(event_id, app.id, "shell", "succeeded")
                 self.notify(f"Shell for {app.name} opened in {where}.\nThis view keeps running.", timeout=8)
                 return
             except Exception as exc:
+                self.audit_outcome(event_id, app.id, "shell", "failed")
                 if mode == "window":
                     self.copy_to_clipboard(pretty)
                     self.notify(f"Couldn't open a new terminal ({exc}). Command copied to clipboard.",
                                 severity="error", timeout=12)
                     return
                 self.notify(f"Couldn't open a new terminal ({exc}); opening the shell here.", severity="warning")
-        self._exec_here(args, pretty)
+                event_id = self.audit_intent(app.id, "shell", env=app.env)
+                if not event_id:
+                    return
+        try:
+            self._exec_here(args, pretty)
+        except Exception:
+            self.audit_outcome(event_id, app.id, "shell", "failed")
+            raise
+        self.audit_outcome(event_id, app.id, "shell", "succeeded")
 
     def _exec_here(self, args: list[str], pretty: str) -> None:
         az = shutil.which("az") or "az"

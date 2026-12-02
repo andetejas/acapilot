@@ -12,7 +12,8 @@ from . import config as config_mod
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}",
-                                epilog="Commands: acapilot doctor · acapilot fix-certs · acapilot export-ca")
+                                epilog=("Commands: acapilot doctor · acapilot audit · acapilot fix-certs · "
+                                        "acapilot export-ca"))
     p.add_argument("-e", "--env", help="start filtered to environments containing this text")
     p.add_argument("-s", "--subscription", action="append", default=[],
                    help="subscription id or name to include (repeatable, default: all)")
@@ -94,6 +95,8 @@ def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["doctor"]:  # `acapilot doctor` reads better than a flag
         argv = ["--doctor", *argv[1:]]
+    if argv[:1] == ["audit"]:
+        sys.exit(_audit(argv[1:]))
     if argv[:1] == ["fix-certs"]:
         sys.exit(_fix_certs(argv[1:]))
     if argv[:1] == ["export-ca"]:
@@ -145,6 +148,25 @@ def _fix_certs(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     from .ca_bundle import fix_certs
     return fix_certs(check_only=args.check, output=args.output, config_path=args.config)
+
+
+def _audit(argv: list[str]) -> int:
+    from . import audit
+
+    parser = argparse.ArgumentParser(prog="acapilot audit", description="Read the local action audit log.")
+    parser.add_argument("--since", default="7d", help="time window: hours, days or weeks (default: 7d)")
+    args = parser.parse_args(argv)
+    try:
+        rows = audit.read(audit.parse_duration(args.since))
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Could not read the audit log: {type(exc).__name__}: {exc}")
+    if not rows:
+        print(f"No audit events in the last {args.since}.")
+        return 0
+    for row in rows:
+        print(f"{row['timestamp']}  {row.get('actor', 'unknown')}  {row['action']}  "
+              f"{row['outcome']}  {row['resource']}")
+    return 0
 
 
 def _export_ca(argv: list[str]) -> None:
