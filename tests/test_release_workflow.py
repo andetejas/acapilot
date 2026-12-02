@@ -84,3 +84,9 @@ def test_release_commit_is_made_in_the_owners_name_and_can_use_a_deploy_key():
     assert "git config user.name 'github-actions[bot]'" not in text
     assert "ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}" in text   # empty secret = the workflow token, as before
     assert "gh workflow run release.yml" in text                  # tag pushes of a [skip ci] commit do not start it
+
+
+def test_release_can_be_started_by_hand_but_never_twice_for_a_release_commit():
+    text = (ROOT / ".github" / "workflows" / "version-on-main.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in text and "github.ref == 'refs/heads/main'" in text
+    assert "Nothing to release" in text   # a manual run on a release commit exits before bumping

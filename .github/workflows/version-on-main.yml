@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  # Start a release by hand (Actions > Version and release > Run workflow, branch main) when a merge did not start one.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,6 +21,7 @@ jobs:
     # for that bot-authored commit. Dependabot dependency bumps do not release either: a squash-merged Dependabot PR
     # is authored by dependabot[bot] (the person who clicked merge is only the pusher) and is titled "Build(deps...".
     if: >-
+      github.ref == 'refs/heads/main' &&
       github.actor != 'github-actions[bot]' &&
       github.actor != 'dependabot[bot]' &&
       github.event.head_commit.author.name != 'dependabot[bot]' &&
@@ -59,6 +62,11 @@ jobs:
           $current = $match.Groups['version'].Value
           $message = git log -1 --pretty=%B $env:TRIGGER_SHA
           if ($LASTEXITCODE -ne 0) { throw "Could not read the message of $env:TRIGGER_SHA." }
+          # A manual run on a tip that is already a release commit (or any [skip ci] commit) must not bump again.
+          if (($message -join "`n") -match '\[skip ci\]') {
+            Write-Host "Nothing to release: the tip of main is already a release commit."
+            exit 0
+          }
           $bumpArgs = @('scripts/next_version.py', '--current', $current, '--message', ($message -join "`n"))
           if (git ls-remote --tags origin "refs/tags/v$current") { $bumpArgs += '--tag-exists' }
           $nextText = (python3 @bumpArgs).Trim()
