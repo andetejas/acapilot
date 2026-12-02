@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.25
+
 - **Maintainer kit:** `RELEASING.md`, a `docs/` index and roadmap, git hooks and a `hygiene` pull request check that
   reject tool or bot signatures and non-noreply author emails.
 
@@ -436,6 +438,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
