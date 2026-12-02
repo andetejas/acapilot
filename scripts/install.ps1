@@ -53,11 +53,17 @@ function Test-SafeFolder([string]$path) {
     return ($path -match '^[\w.:/\\@%+~=?&# -]+$') -and -not $path.StartsWith('-')
 }
 
+function Test-WindowsHost {
+    # Windows PowerShell 5.1 has no $IsWindows (it only exists on Windows); PowerShell 7 sets it.
+    return ($PSVersionTable.PSEdition -ne 'Core') -or [bool]$IsWindows
+}
+
 function Protect-Folder([string]$path) {
     # The package folder is a priority-1 Chocolatey source that administrators install from. If standard users
     # could write to it (the default for new folders under C:\), one of them could plant a package that an admin
     # later installs. Administrators and SYSTEM: full control; Users: read and run only. SIDs, so it works in
-    # every Windows language.
+    # every Windows language. icacls exists only on Windows (the install test runs this script on Linux too).
+    if (-not (Test-WindowsHost)) { return }
     if ($path -match '^\\\\') {
         Write-Host "Network share: make sure only administrators can write to $path (ask the share owner)." -ForegroundColor Yellow
         return
