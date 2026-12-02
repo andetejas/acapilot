@@ -8,7 +8,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 - **Project governance files:** Code of Conduct, CODEOWNERS, pull request template, SUPPORT, GOVERNANCE and
   third-party notices, a named copyright holder in the licence, and a note in the README that acapilot is not a
-  Microsoft product. New CodeQL, dependency-review and OpenSSF Scorecard workflows (all actions pinned by SHA).
+  Microsoft product. New CodeQL, dependency-review and OpenSSF Scorecard workflows (all actions pinned by SHA). One
+  project description everywhere (GitHub, package metadata, Chocolatey).
 
 ## 0.1.20
 
