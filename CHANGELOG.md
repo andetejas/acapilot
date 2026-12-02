@@ -6,6 +6,9 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Releases survive a failed tag push:** the version job retries the tag push, and running it again after a lost
+  tag creates the missing tag and starts the release (0.1.28 lost its tag once).
+
 ## 0.1.28
 
 - Added an opt-in AI explanation for deterministic diagnosis evidence, with Ollama and Groq behind one provider
