@@ -238,6 +238,7 @@ It recognises, among others: images that cannot be pulled, containers out of mem
 be read, apps not listening on the ingress target port, failing health probes, crash loops, missing capacity or
 quota, and probes pointing at a different port than ingress. On this screen `l` opens the logs of the culprit
 container, `y` copies the report for a ticket or chat, and `r` checks again. Secret values are never shown.
+When optional AI is enabled, `A` asks the configured provider to explain the same evidence after a confirmation.
 
 **Honest about live logs.** Live log tails only reach back a few hundred lines per replica, so:
 
@@ -342,6 +343,12 @@ flowchart LR
     ARM --> TUI
     LOG --> TUI
     TUI -->|x| EXEC["az containerapp exec<br/>(shell)"]
+    TUI -->|A, optional| SAN["allow-listed, sanitized evidence"]
+    SAN --> PROVIDER["AIProvider"]
+    PROVIDER --> OLLAMA["Ollama"]
+    PROVIDER --> GROQ["Groq"]
+    OLLAMA --> TUI
+    GROQ --> TUI
 ```
 
 1. **Sign-in.** acapilot asks the Azure CLI for a token (`AzureCliCredential`). It never sees or stores your password.
@@ -356,7 +363,9 @@ flowchart LR
    it contains no revision templates, environment values or secrets and expires after 30 days.
 5. **Screens.** Details, describe, diagnosis and logs load on demand in background threads, so the UI never blocks.
    App details follow a restart or deployment while it is changing, then stop polling after it settles.
-6. **Logs.** Streamed from the Container Apps log endpoint; if that is blocked (for example by a corporate proxy),
+6. **Optional AI.** A confirmed request sends a minimized diagnosis summary to the configured Ollama or Groq provider.
+   AI is off by default, output is advisory, and no action can be triggered by the model.
+7. **Logs.** Streamed from the Container Apps log endpoint; if that is blocked (for example by a corporate proxy),
    acapilot falls back to `az containerapp logs show`, keeping TLS verification on.
 
 ### Code layout
@@ -368,6 +377,7 @@ src/acapilot/
   azure.py        Azure CLI credential, Resource Graph, ARM REST, logs, retries and throttling
   models.py       apps, revisions and status rules
   diagnose.py     rules that turn Azure data into findings, with confidence (no Azure calls)
+  ai.py           opt-in Ollama/Groq provider interface, evidence sanitization and response validation
   evidence.py     log windows, grouped errors, deployment correlation, in-memory session history
   compare.py      environment comparison: pairing, snapshots, masking, differences (no Azure calls)
   logs.py         timestamp normalisation and log styling
@@ -428,6 +438,31 @@ The BY column still shows `CI`.
 4b427351 = "ADO billing release"
 "4b427351-0000-4000-8000-00000000abcd" = "ADO billing release"
 ```
+
+### Optional AI explanation
+
+The deterministic `w` diagnosis works without AI. To request an additional explanation, configure a provider and
+press `A` on the diagnosis screen. AI is disabled by default; each request asks for confirmation. AcaPilot sends only
+the app name/environment/status, revision names, existing findings, and sanitized excerpts. It does not send raw
+Azure resources, templates, subscription IDs, or secret values. Treat model output as advisory and verify it against
+the findings above.
+
+```toml
+[ai]
+enabled = true
+provider = "ollama"   # ollama | groq
+
+[ai.ollama]
+url = "http://localhost:11434"
+model = "your-local-model"  # install it with `ollama pull <model>`
+
+[ai.groq]
+model = "openai/gpt-oss-120b"
+```
+
+For Groq, set `GROQ_API_KEY` in your user environment; never put the key in this file or the repository. Ollama is
+the default provider choice but still needs `enabled = true` and a locally installed model. Provider requests use a
+90-second timeout and verified TLS defaults. AI cannot trigger restarts, shell access, or other actions.
 
 ```text
 acapilot [options]

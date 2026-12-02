@@ -34,6 +34,7 @@ a = Analysis(
         "acapilot.detectors",
         "acapilot.azure",
         "acapilot.backend",
+        "acapilot.ai",
         "acapilot.config",
         "acapilot.insights",
         "acapilot.inventory_cache",

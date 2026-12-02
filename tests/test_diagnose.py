@@ -8,7 +8,7 @@ from textual.widgets import DataTable
 
 from acapilot import azure as azure_mod
 from acapilot.azure import AzureClient
-from acapilot.config import Config
+from acapilot.config import AIConfig, Config
 from acapilot.diagnose import CRITICAL, INFO, OK, WARNING, analyze, classify, parse_event, report_text
 from acapilot.mock import MockAzure
 from acapilot.models import AppInfo
@@ -191,6 +191,41 @@ def test_w_opens_the_diagnosis_and_l_opens_the_culprits_logs():
             await pilot.press("escape")
             assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
             assert type(app.screen).__name__ == "AppsScreen"
+    asyncio.run(scenario())
+
+
+def test_ai_explanation_requires_opt_in_and_confirmation(monkeypatch):
+    from acapilot.ai import Diagnosis
+
+    class FakeProvider:
+        def diagnose(self, evidence):
+            assert evidence["service"] and "app_json" not in evidence
+            return Diagnosis("Requests fail", "startup", "Registry authentication", "medium",
+                             next_checks=["Check the pull identity"])
+
+    monkeypatch.setattr("acapilot.ui.diagnose.ai_mod.create_provider", lambda _config: FakeProvider())
+
+    async def scenario():
+        cfg = Config(ai=AIConfig(enabled=True))
+        app = Acapilot(MockAzure(), "dev", [], 30, 8, "sh", True, "auto", config=cfg)
+        async with app.run_test(size=(160, 40)) as pilot:
+            table = app.screen.query_one("#apps", DataTable)
+
+            def unhealthy():
+                return next((i for i in range(table.row_count)
+                             if str(table.get_row_at(i)[0]).endswith("UNHEALTHY")), None)
+            assert await wait_until(pilot, lambda: unhealthy() is not None)
+            table.move_cursor(row=unhealthy())
+            await pilot.press("w")
+            assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen))
+            assert await wait_until(pilot, lambda: bool(app.screen.findings) and bool(app.screen._base))
+            await pilot.press("A")
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "ConfirmScreen")
+            await pilot.press("y")
+            assert await wait_until(pilot, lambda: getattr(app.screen, "ai_result", None) is not None)
+            assert app.screen.ai_result.probable_cause == "Registry authentication"
+            await pilot.press("escape")
+            assert await wait_until(pilot, lambda: type(app.screen).__name__ == "AppsScreen")
     asyncio.run(scenario())
 
 

@@ -6,6 +6,9 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- Added an opt-in AI explanation for deterministic diagnosis evidence, with Ollama and Groq behind one provider
+  interface. AI is disabled by default, asks before sending evidence, and never takes actions.
+
 ## 0.1.20
 
 - **CI fix, one flaky test:** the "changed in Azure meanwhile" test could fail on slow runners because the second
