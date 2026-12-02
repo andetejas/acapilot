@@ -32,6 +32,13 @@ python -m ruff check src tests
 - Never commit credentials, private endpoints, or real organization/resource identifiers. Use reserved example
   domains such as `example.invalid` in fixtures.
 - Do not disable TLS verification to work around certificate problems.
+- Releases install everything that ships from `requirements/build.txt` (every package pinned with a SHA-256 hash).
+  After changing dependencies in `pyproject.toml` or `requirements/*.in`, run `pip install uv` and
+  `scripts/lock-deps.sh`, then commit the regenerated `requirements/*.txt`. Keep `textual` and `rich` at the same
+  versions as `constraints-test.txt` (a test checks this), so what ships is what the snapshots were drawn with.
+- Pin new GitHub Actions to a full commit SHA with the version as a comment
+  (`uses: owner/action@<40-hex sha> # v1.2.3`); a test rejects tags such as `@v5`. The release `publish` job must
+  stay free of checkout and repository scripts.
 
 ## Reporting issues
 

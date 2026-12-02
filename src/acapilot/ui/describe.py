@@ -16,6 +16,7 @@ from .. import azure as azure_module
 from .. import envedit
 from ..branding import C_ALERT, C_LABEL, C_OK, C_SCOPE
 from ..constants import STYLE
+from ..imagepin import pin_issue
 from ..models import AppInfo
 from ..util import _p, is_prod, short_image
 from .chrome import K9sScreen
@@ -138,7 +139,8 @@ class DescribeScreen(K9sScreen):
                 ("Environment", a.env, f"bold {C_SCOPE}"),
                 ("App", a.name, ""),
                 ("Status", a.status, STYLE.get(a.status, "")),
-                ("Image", short_image(a.image), ""),
+                ("Image", short_image(a.image) + (" ! not pinned" if pin_issue(a.image) else ""),
+                 "yellow" if pin_issue(a.image) else ""),
                 ("Template", self.revision["name"] if self.revision else "latest", "dim"),
                 ("Secrets", "VISIBLE" if self.secret_values is not None else "hidden",
                  f"bold black on {C_ALERT}" if self.secret_values is not None else f"bold {C_OK}")]
@@ -263,7 +265,9 @@ class DescribeScreen(K9sScreen):
         self.volumes = {v.get("name"): v for v in tmpl.get("volumes") or []}
         for i, (kind, c) in enumerate(self.containers):
             res = c.get("resources") or {}
-            table.add_row(kind, c.get("name", "-"), Text(c.get("image", "-"), style="cyan"),
+            loose = pin_issue(c.get("image"))   # :latest or no tag
+            image = Text(c.get("image", "-") + (" !" if loose else ""), style="yellow" if loose else "cyan")
+            table.add_row(kind, c.get("name", "-"), image,
                           str(res.get("cpu", "-")), str(res.get("memory", "-")),
                           ", ".join(_probe_summary(p) for p in c.get("probes") or []) or "none",
                           str(len(c.get("volumeMounts") or [])), key=f"ctr|{i}")

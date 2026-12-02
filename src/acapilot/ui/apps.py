@@ -19,6 +19,8 @@ from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilie
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
+from ..imagepin import LABELS as PIN_LABELS
+from ..imagepin import pin_issue
 from ..models import AppInfo
 from ..util import _p, clip, deployed_text, deployment_badges, image_tag, now_ist, rev_suffix, short_image
 from .chrome import CommandSuggester, K9sScreen
@@ -94,6 +96,7 @@ class AppsScreen(OperationFlows, K9sScreen):
         self.env_hint = env_filter.lower()
         self.query_text = ""
         self.status_filter = ""     # "" all, "problems", or one status such as "FAILED"
+        self.unpinned_only = False  # :unpinned shows only apps whose image uses :latest or no tag
         self.type_filter = ""       # environment type: Express, Workload profiles, Consumption only
         self.region_filter = ""     # Azure location, for example westeurope
         self.show_preview = True
@@ -463,6 +466,8 @@ class AppsScreen(OperationFlows, K9sScreen):
                 continue
             if self.region_filter and a.location != self.region_filter:
                 continue
+            if self.unpinned_only and not pin_issue(a.image):
+                continue
             if q and q not in f"{a.name} {a.env} {a.status} {a.image} {a.location}".lower():
                 continue
             yield a
@@ -489,6 +494,8 @@ class AppsScreen(OperationFlows, K9sScreen):
         else:
             detail = Text(a.error[:44], style=C_ALERT) if a.error else Text("")
         tag = image_tag(a.image, a.name) + (f" +{a.container_count - 1}" if a.container_count > 1 else "")
+        if pin_issue(a.image):   # :latest or no tag: the code can change without a deployment
+            tag = Text(f"{tag} !", style="yellow")
         return {"status": Text(status_label(a.status), style=STYLE.get(a.status, "")), "env": a.env,
                 "name": a.name, "replicas": PENDING if a.replicas is None else str(a.replicas),
                 "image": tag, "deployed": deployed, "deployer": deployer, "detail": detail}
@@ -627,7 +634,7 @@ class AppsScreen(OperationFlows, K9sScreen):
             t.append(f" {label}: {value} ▾ ", style=f"bold black on {C_LABEL}" if active else f"{C_KEY} on {C_PANEL}")
             t.append(" ")
         t.append(" f filters", style="dim")
-        if self.status_filter or self.type_filter or self.region_filter or self.query_text:
+        if self.status_filter or self.type_filter or self.region_filter or self.query_text or self.unpinned_only:
             t.append(" · F clear all", style="dim")
         try:
             self.query_one("#pills", Static).update(t)
@@ -683,6 +690,8 @@ class AppsScreen(OperationFlows, K9sScreen):
             if app.deployed_by_source:
                 t.append(f" ({app.deployed_by_source})", style="dim")
         t.append(f"  ·  image {clip(short_image(app.image), 60)}", style="dim")
+        if issue := pin_issue(app.image):
+            t.append(f" (not pinned: {PIN_LABELS[issue]})", style="yellow")
         if app.checked_at:
             t.append(f"  ·  checked {int(time.monotonic() - app.checked_at)}s ago", style="dim")
         t.append("\n")
@@ -819,6 +828,7 @@ class AppsScreen(OperationFlows, K9sScreen):
 
     def action_clear_filters(self) -> None:
         self.status_filter = self.type_filter = self.region_filter = ""
+        self.unpinned_only = False
         self.action_clear_filter()
 
     def on_click(self, event) -> None:
@@ -908,6 +918,9 @@ class AppsScreen(OperationFlows, K9sScreen):
         bar = Text()
         if self.problems_only:
             bar.append(" problems only ", style=f"bold black on {C_LABEL}")
+            bar.append("  ")
+        if self.unpinned_only:
+            bar.append(" unpinned images ", style=f"bold black on {C_LABEL}")
             bar.append("  ")
         for status in sorted(counts, key=lambda s: SEVERITY.get(s, 9)):
             bar.append(f" {counts[status]} ", style="bold")
@@ -1136,6 +1149,9 @@ class AppsScreen(OperationFlows, K9sScreen):
         elif verb == "all":
             self.env_choice = ""
             self.status_filter = self.type_filter = self.region_filter = ""
+            self.unpinned_only = False
+        elif verb == "unpinned":
+            self.unpinned_only = True
         elif verb == "problems":
             self.problems_only = True
         elif verb == "up":

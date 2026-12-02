@@ -1,0 +1,3 @@
+# Release and security tools: SBOM generation and the nightly vulnerability scan.
+cyclonedx-bom
+pip-audit

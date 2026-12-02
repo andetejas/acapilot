@@ -29,6 +29,7 @@ a = Analysis(
         "acapilot",
         "acapilot.cli",
         "acapilot.ca_bundle",
+        "acapilot.imagepin",
         "acapilot.glyphs",
         "acapilot.loganalytics",
         "acapilot.detectors",

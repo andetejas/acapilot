@@ -14,6 +14,7 @@ from textual.widgets import DataTable, Static
 
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_SCOPE
 from ..constants import STYLE
+from ..imagepin import pin_issue
 from ..models import AppInfo
 from ..util import _p, age, clip, now_ist, rev_suffix, short_image
 from .chrome import K9sScreen
@@ -119,7 +120,8 @@ class AppScreen(OperationFlows, K9sScreen):
                 ("Environment", a.env, f"bold {C_SCOPE}"),
                 ("App", a.name, ""),
                 ("Status", a.status, STYLE.get(a.status, "")),
-                ("Image", short_image(a.image), ""),
+                ("Image", short_image(a.image) + (" ! not pinned" if pin_issue(a.image) else ""),
+                 "yellow" if pin_issue(a.image) else ""),
                 ("Resource group", a.rg, "dim"),
                 ("Latest / ready",
                  f"{clip(rev_suffix(a.latest, a.name), 14)} / {clip(rev_suffix(a.ready, a.name), 14)}",
