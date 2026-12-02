@@ -6,6 +6,9 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Start a release by hand:** `Version and release` can be run from the Actions tab (branch `main`), for the rare
+  merge that did not start one. It does nothing when the tip of `main` is already a release commit.
+
 - README badges for CodeQL and the OpenSSF Scorecard.
 - **Governance foundation:** an optional team policy file (`~/.acapilot/team-policy.toml`, `team_policy` in config or
   `ACAPILOT_POLICY`) that only adds restrictions: team read-only environments, shells off, extra confirmation in

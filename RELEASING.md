@@ -17,6 +17,11 @@ Releases are automatic. You do not tag or build anything by hand.
 Before merging: notes under **Unreleased**, checks green, and nothing in the commits that identifies a tool or a
 personal email (the `hygiene` check and `.githooks/commit-msg` enforce this).
 
+## If a merge did not start a release
+
+Actions > **Version and release** > **Run workflow** (branch `main`). It releases what is on `main`, and does nothing if
+the tip is already a release commit. Merge notes that were waiting under **Unreleased** go out with it.
+
 ## If a release fails
 
 - Look at the failed step in the **Release** run (Actions tab). The tag already exists; nothing was published unless
