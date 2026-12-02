@@ -31,6 +31,9 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          # Optional SSH deploy key (see scripts/setup-release-key.ps1). When the secret is empty, checkout falls back to
+          # the workflow token. A deploy key can be allowed to bypass the pull request rule on main; the token cannot.
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Work out the version, update the changelog and create the tag
         shell: pwsh
@@ -85,8 +88,9 @@ jobs:
           $newChangelog = $prefix + "## Unreleased`n`n## $nextText`n`n$notes`n`n" + $history + "`n"
           Set-Content -Path $changelogPath -Value $newChangelog -NoNewline
 
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # The release commit and tag are made in the repository owner's name (GitHub noreply address), not a bot's.
+          git config user.name 'Ande Tejasvi'
+          git config user.email '95622126+andetejas@users.noreply.github.com'
           git add $path $changelogPath
           git commit -m "chore: release v$nextText [skip ci]"
           git tag -a $tag -m "Release $tag"
