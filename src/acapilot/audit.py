@@ -1,4 +1,7 @@
-"""Append-only-by-convention local action audit; records metadata, never operation payloads."""
+"""Append-only-by-convention local action audit; records metadata, never operation payloads.
+
+A guardrail and a record for the person at the keyboard, not enforcement: the file sits in the user's own profile.
+It rotates at MAX_BYTES and keeps KEEP_FILES older files."""
 from __future__ import annotations
 
 import json
@@ -14,6 +17,8 @@ _ACTOR = re.compile(r"^[A-Za-z0-9._@:-]{1,256}$")
 _ACTIONS = {"restart", "start", "stop", "shell", "edit_environment_variables", "secret_read"}
 _FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 _APPEND_LOCK = threading.Lock()
+MAX_BYTES = 5 * 1024 * 1024   # the log is rotated once it grows past this size
+KEEP_FILES = 3                # audit.jsonl.1 .. audit.jsonl.3 are kept; older ones are removed
 
 
 def default_path() -> str:
@@ -31,12 +36,30 @@ def _safe_actor(actor: str | None) -> str:
     return text if _ACTOR.fullmatch(text) else "unknown"
 
 
+def _rotate(target: str) -> None:
+    """audit.jsonl -> audit.jsonl.1 -> .2 -> .3; the oldest file is dropped."""
+    oldest = f"{target}.{KEEP_FILES}"
+    if os.path.exists(oldest):
+        os.remove(oldest)
+    for number in range(KEEP_FILES - 1, 0, -1):
+        source = f"{target}.{number}"
+        if os.path.exists(source):
+            os.replace(source, f"{target}.{number + 1}")
+    os.replace(target, f"{target}.1")
+
+
 def append(event: dict, path: str | None = None) -> None:
     target = path or default_path()
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     line = json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n"
-    with _APPEND_LOCK, open(target, "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(line)
+    with _APPEND_LOCK:
+        try:
+            if os.path.getsize(target) >= MAX_BYTES:
+                _rotate(target)
+        except OSError:
+            pass   # no file yet, or it could not be rotated: keep appending to it
+        with open(target, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(line)
 
 
 def intent(resource: str, action: str, changed_fields=(), policy_decision: str = "allow",
@@ -90,32 +113,38 @@ def blocked(resource: str, action: str, actor: str = "", path: str | None = None
 
 def read(since: timedelta = timedelta(days=7), path: str | None = None) -> list[dict]:
     target = path or default_path()
-    if not os.path.exists(target):
-        return []
+    # oldest rotated file first, so the result stays in time order
+    files = [f"{target}.{n}" for n in range(KEEP_FILES, 0, -1)] + [target]
+    files = [name for name in files if os.path.exists(name)]
     cutoff = datetime.now(timezone.utc) - since
     records = []
-    with open(target, encoding="utf-8") as fh:
-        for line in fh:
-            try:
-                row = json.loads(line)
-                stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
-                if (row.get("schema_version") == SCHEMA_VERSION and stamp >= cutoff
-                        and row.get("phase") in ("intent", "outcome") and row.get("action") in _ACTIONS
-                        and row.get("outcome") in ("pending", "succeeded", "failed", "uncertain", "blocked",
-                                                   "cancelled")):
-                    records.append({
-                        "timestamp": stamp.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
-                            "+00:00", "Z"),
-                        "action": row["action"],
-                        "outcome": row["outcome"],
-                        "resource": _safe_resource(row.get("resource", "")),
-                        "phase": row["phase"],
-                        "event_id": str(row.get("event_id", "")),
-                        "schema_version": SCHEMA_VERSION,
-                    })
-            except (ValueError, KeyError, TypeError):
-                continue
+    for name in files:
+        with open(name, encoding="utf-8") as fh:
+            _collect(fh, cutoff, records)
     return records
+
+
+def _collect(fh, cutoff, records: list) -> None:
+    for line in fh:
+        try:
+            row = json.loads(line)
+            stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+            if (row.get("schema_version") == SCHEMA_VERSION and stamp >= cutoff
+                    and row.get("phase") in ("intent", "outcome") and row.get("action") in _ACTIONS
+                    and row.get("outcome") in ("pending", "succeeded", "failed", "uncertain", "blocked",
+                                               "cancelled")):
+                records.append({
+                    "timestamp": stamp.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
+                        "+00:00", "Z"),
+                    "action": row["action"],
+                    "outcome": row["outcome"],
+                    "resource": _safe_resource(row.get("resource", "")),
+                    "phase": row["phase"],
+                    "event_id": str(row.get("event_id", "")),
+                    "schema_version": SCHEMA_VERSION,
+                })
+        except (ValueError, KeyError, TypeError):
+            continue
 
 
 def parse_duration(value: str) -> timedelta:

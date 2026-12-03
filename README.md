@@ -208,7 +208,11 @@ The Apps screen opens first. A typical workflow:
 The **Team policy** check reports the policy source and effective restrictions without printing policy contents.
 `acapilot` reads `~/.acapilot/team-policy.toml` (or `team_policy` in config / `ACAPILOT_POLICY`; the older
 `ACAPILOT_TEAM_POLICY` name is also accepted); an explicitly configured but invalid
-or unavailable policy disables mutations while read-only browsing remains available.
+or unavailable policy disables mutations and keeps secret values hidden, while read-only browsing remains available.
+
+> **Guardrails, not enforcement.** The team policy file and the audit log live in your own user profile, so anyone
+> who can sign in as you can edit or delete them. They keep honest mistakes out of production and leave a record for
+> you and your team. They do not stop a determined user. Real access control is Azure RBAC and Azure Policy.
 
 ### Local action audit
 
@@ -216,6 +220,8 @@ or unavailable policy disables mutations while read-only browsing remains availa
 The append-only-by-convention JSONL file is `~/.acapilot/audit.jsonl` (`ACAPILOT_AUDIT_PATH` can redirect it).
 It records UTC time, the signed-in actor when available, resource/action, changed field names, policy decision, and
 outcome—not values, shell arguments, tokens, or environment contents. This local file is not tamper-proof and is not a compliance-integrity record.
+When the file reaches 5 MB it is rotated to `audit.jsonl.1`, then `.2` and `.3`; older files are deleted, and
+`acapilot audit` reads all of them.
 Azure Activity Log is complementary; Azure RBAC and Azure Policy remain the server-side authorization controls.
 
 

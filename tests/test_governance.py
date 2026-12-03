@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import uuid
 from contextlib import contextmanager
@@ -147,6 +148,7 @@ def test_team_policy_is_monotonic_and_blocks_mutations_on_invalid_file():
         invalid.write_text("allow_shell = 'yes'\n", encoding="utf-8")
         governance.attach(cfg, governance.load(str(invalid)))
         assert governance.denied(cfg, "api-dev", "restart")
+        assert governance.denied(cfg, "api-dev", "secret_read")   # a broken policy also hides secret values
         assert not governance.denied(cfg, "api-dev", "browse")
         assert not governance.allows_integration(cfg, "mcp", "trusted-good")
         governance.attach(cfg, governance.load(str(folder / "missing.toml")))
@@ -203,3 +205,27 @@ def test_production_classification_is_shared_by_warnings_and_write_guard(env, ex
     assert is_prod(env) is expected
     assert Config().is_read_only(env) is expected
     assert ("PRODUCTION" in production_warning(env)) is expected
+
+
+def test_audit_log_rotates_and_read_spans_rotated_files(monkeypatch):
+    monkeypatch.setattr(audit, "MAX_BYTES", 600)
+    monkeypatch.setattr(audit, "KEEP_FILES", 2)
+    with local_test_dir() as folder:
+        path = str(folder / "audit.jsonl")
+        for _ in range(12):
+            event_id = audit.intent("safe-resource", "restart", path=path)
+            audit.outcome(event_id, "safe-resource", "restart", "succeeded", path=path)
+        names = sorted(p.name for p in folder.iterdir())
+        assert names == ["audit.jsonl", "audit.jsonl.1", "audit.jsonl.2"]   # older files are dropped
+        rows = audit.read(path=path)
+        assert rows and len(rows) <= 24
+        stamps = [row["timestamp"] for row in rows]
+        assert stamps == sorted(stamps)
+        assert os.path.getsize(path) < 600 + 400   # the live file stays near the limit
+
+
+def test_audit_log_below_the_limit_is_not_rotated():
+    with local_test_dir() as folder:
+        path = str(folder / "audit.jsonl")
+        audit.intent("safe-resource", "stop", path=path)
+        assert [p.name for p in folder.iterdir()] == ["audit.jsonl"]

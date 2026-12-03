@@ -125,7 +125,7 @@ def denied(cfg, env: str, action: str) -> str:
             return "environment is read-only in personal configuration"
         policy: TeamPolicy = getattr(cfg, "governance", None) or TeamPolicy()
         if not policy.valid:
-            return ""
+            return "team policy is invalid or unavailable; secret values stay hidden"
         if any(fnmatch.fnmatch((env or "").lower(), pattern.lower()) for pattern in policy.read_only):
             return "environment is read-only in team policy"
         return ""

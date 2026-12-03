@@ -37,9 +37,16 @@ Only the newest release receives fixes. Upgrade with `U` in acapilot or `install
 | `~/.acapilot/apps-cache.json` | App inventory for a fast start: names, environments, images, status, the `deployedBy` tag | No secret values, no app configuration. It can contain the e-mail address in `deployedBy` |
 | `~/.acapilot/view-state.json` | The last view: environment, status filter, sort, preview and wrap switches, selected app id | No: filters and app ids only. Written with owner-only permissions (0600). Turn off with `remember_view = false` or `--fresh` |
 | `~/.acapilot/crash/crash-*.log` | Traceback after an unexpected error (last 10 kept) | Masked: no local variables; tokens, keys and passwords removed (see below) |
+| `~/.acapilot/audit.jsonl` | Local record of restarts, start/stop, shell, environment edits and secret reveals: time, resource, action, field names, outcome. Rotated at 5 MB, three older files kept | No values, arguments or tokens |
+| `~/.acapilot/team-policy.toml` | Optional team restrictions (read-only environments, shell, AI) | No |
 | `~/.acapilot/debug.log` | Only with `--debug`: Azure calls (method, URL without query string, status, time) | No tokens or bodies |
 | `~/.acapilot/ca-bundle.pem` | Only after `acapilot export-ca`: public CA certificates | No (certificates are public) |
 | `./acapilot-logs/*.log` | Only when you press `s` in the log screen: the log lines on screen | **Not masked.** Your application's own output is saved as it is |
+
+**The team policy and the audit log are guardrails, not enforcement.** They sit in your own profile, so anyone who can
+sign in as you can edit or delete them. They prevent honest mistakes and leave a trail; they do not stop a determined
+user. A broken or missing policy fails closed: restarts, start/stop, shell and environment edits are refused and secret
+values stay hidden. Azure RBAC and Azure Policy remain the real access control.
 
 On Windows the files live in your user profile, which by default only you (and administrators) can read; acapilot
 also restricts the inventory cache to its owner on Linux and macOS.
