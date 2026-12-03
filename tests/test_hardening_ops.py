@@ -203,7 +203,9 @@ def test_restart_is_confirmed_with_small_poll(monkeypatch):
             await pilot.press("y")
             assert await wait_until(pilot, lambda: getattr(app.operations.get(target.id), "state", "") == "restarted",
                                     timeout=30)
-            assert screen.by_id[target.id].restart_state == "restarted"
+            # The tracker changes first (watcher thread); the row on screen is updated a moment later on the UI
+            # thread, so wait for it instead of checking at once (this failed on a slow Windows runner).
+            assert await wait_until(pilot, lambda: screen.by_id[target.id].restart_state == "restarted", timeout=30)
             assert await wait_until(pilot, lambda: any(t.startswith("restarted") for t in _notes(app)))
     run(scenario)
 
@@ -340,7 +342,9 @@ def test_scale_to_zero_app_starts_in_the_ui(monkeypatch):
             await pilot.press("y")
             assert await wait_until(pilot, lambda: getattr(app.operations.get(target.id), "state", "") == "started",
                                     timeout=30)
-            assert screen.by_id[target.id].replicas == 0 and screen.by_id[target.id].status != "STOPPED"
+            # the tracker flips first (watcher thread); the row on screen follows on the UI thread
+            assert await wait_until(pilot, lambda: screen.by_id[target.id].replicas == 0
+                                    and screen.by_id[target.id].status != "STOPPED", timeout=30)
     run(scenario)
 
 
