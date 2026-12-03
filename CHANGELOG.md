@@ -6,6 +6,13 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Secret values stay hidden when the team policy is broken:** a configured but invalid or unreadable policy already
+  blocked changes; it now also blocks revealing secret values.
+- **The audit log rotates:** at 5 MB `audit.jsonl` becomes `audit.jsonl.1` (then `.2`, `.3`; older files are deleted).
+  `acapilot audit` and `:audit` read all of them.
+- **Clearer limits:** the README and SECURITY.md say plainly that the team policy and audit log are guardrails, not
+  enforcement. The roadmap now shows what shipped and what is next.
+
 ## 0.1.29
 
 - **Releases survive a failed tag push:** the version job retries the tag push, and running it again after a lost
