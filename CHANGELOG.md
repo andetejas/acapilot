@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- The README now lists the tech stack, the code structure and the design methods used.
+
 ## 0.1.29
 
 - **Releases survive a failed tag push:** the version job retries the tag push, and running it again after a lost

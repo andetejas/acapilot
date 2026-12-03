@@ -468,6 +468,60 @@ to `az containerapp logs show` with TLS verification still enabled.
 Optional AI: a confirmed request (`A` on the diagnosis screen) sends a minimized, sanitized evidence summary to the
 configured Ollama or Groq provider. AI is off by default, the output is advisory, and no action can be triggered by it.
 
+## Tech stack and architecture
+
+| Area | What is used |
+| --- | --- |
+| Language | Python 3.10 to 3.13, fully type-hinted, about 12,800 lines in `src/` and 8,000 lines of tests |
+| Terminal UI | [Textual](https://textual.textualize.io) with [Rich](https://github.com/Textualize/rich); background work in thread workers |
+| Azure access | Azure CLI session through `azure-identity` (`AzureCliCredential`); ARM REST API, Azure Resource Graph and Log Analytics over `requests` |
+| TLS | `truststore` (operating system certificate store) and an optional custom CA bundle; TLS verification is never turned off |
+| Configuration | TOML file (`~/.acapilot/config.toml`), read with `tomllib` (`tomli` on Python 3.10) |
+| Packaging | `hatchling` wheel, PyInstaller single `.exe`, Chocolatey/NuGet package, `install.ps1`, zip |
+| Quality | `ruff` (lint and import order), `pytest` with `xdist`, `pytest-textual-snapshot` screen snapshots, coverage |
+| CI/CD | GitHub Actions: tests on Linux and Windows, ShellCheck, PowerShell checks, CodeQL, dependency review, Scorecard, nightly `pip-audit` |
+| Supply chain | SHA-pinned Actions, hash-locked build requirements, CycloneDX SBOM, signed build provenance and SBOM attestations |
+
+### Structure
+
+```text
+src/acapilot/
+  cli.py  config.py  constants.py        entry point, settings, option precedence
+  backend.py                             the contract every Azure backend follows
+  azure.py  loganalytics.py              real Azure client (ARM, Resource Graph, logs)
+  mock.py                                offline backend for --mock, demos and tests
+  models.py  diagnose.py  evidence.py    data shapes and the pure diagnosis rules
+  detectors.py  insights.py  compare.py  more pure logic: detectors, trends, environment compare
+  ai.py  governance.py  audit.py         optional AI, team policy, local audit log
+  masking.py  imagepin.py  envedit.py    secret masking, image pinning, environment edits
+  doctor.py  updates.py  ca_bundle.py    self-checks, update flow, certificates
+  ui/                                    Textual screens: apps, detail, describe, diagnose, logs, compare, restart
+tests/                                   unit, UI (pilot) and snapshot tests
+scripts/  .github/                       install, packaging and release automation
+```
+
+### Methods
+
+- **Pure logic apart from the screen.** Diagnosis, comparison, masking and evidence code never import Textual or call
+  Azure, so the rules are tested with plain data. Only `ui/` imports Textual.
+- **One backend contract.** The UI talks to an `AzureBackend` protocol. The real client and the offline mock both
+  implement it, and a test checks that their methods and parameter names match, so the mock cannot drift.
+- **Never block the screen.** Azure calls run in background thread workers; the UI shows the last known data while
+  Azure refreshes.
+- **Polite to Azure.** Concurrent calls are limited and halve on a 429, retries honour `Retry-After`, writes are
+  retried only where ARM guarantees nothing changed, and the inventory is cached per tenant, user and subscription.
+- **Read first, write carefully.** Environment values are masked, every change shows a diff and asks for
+  confirmation, and an edit is refused if the app changed in Azure in the meantime.
+- **Evidence, not guesses.** Findings carry a confidence level and the log lines or settings behind them.
+  The optional AI step only explains that evidence: it is off by default, asks before sending, sends a sanitised
+  summary and cannot trigger any action.
+- **Policy can only restrict.** A team policy file can switch features off; it can never enable something the user
+  has not. Local actions are written to a JSON-lines audit log.
+- **Tests without sleeping.** UI tests poll with `wait_until` instead of fixed pauses (a guard test enforces it),
+  and snapshot tests use a fixed clock.
+- **Releases are automatic and traceable.** Every merge to `main` makes the next patch version, builds from locked
+  requirements and publishes with provenance and an SBOM.
+
 ## Updating
 
 When an update is available, the header shows the new version and `U`. Confirming closes acapilot and starts the
