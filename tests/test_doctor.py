@@ -120,7 +120,7 @@ def test_windows_chocolatey_and_update_folder(tmp_path):
     which = {"az": "C:\\az.cmd", "choco": "C:\\choco.exe"}.get
     r = results(cfg, which=which, system="Windows", tmp_path=tmp_path)
     assert r["Chocolatey"].status == doctor.PASS
-    assert r["Update source"].status == doctor.FAIL
+    assert r["Update source"].status == doctor.WARN   # the app works without its update feed
     assert r["Terminal"].status == doctor.INFO
     folder.mkdir()
     answers = dict(AZ_OK, search=(0, "acapilot|99.0.0\n"))

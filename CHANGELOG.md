@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **doctor:** an unreachable update folder is now a warning, not a failure, so `acapilot doctor` no longer exits with
+  1 for it (acapilot works without its update feed). `--live` reads 30 days of activity instead of 7 and says
+  "nothing to compare" when Azure answers with an empty list, instead of showing a passed check.
+
 ## 0.1.33
 
 - Automated release from merged main changes.

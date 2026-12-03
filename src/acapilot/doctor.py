@@ -244,6 +244,9 @@ class Doctor:
                 out.append(Check(f"Live {name}", WARN, f"could not read: {redact(str(exc))[:180]}",
                                  "Reader (and Monitoring Reader for metrics) is needed; the app works without it."))
                 return
+            if isinstance(document, list) and not document:
+                out.append(Check(f"Live {name}", INFO, "answered with an empty list: nothing to compare for this app"))
+                return document
             sig = shapes.signature(document)
             real_sigs[name] = sig
             null_paths = shapes.nulls(sig)
@@ -262,7 +265,7 @@ class Doctor:
             out.append(Check("Live replicas", SKIP, "no active revision to read replicas from"))
         probe("detectors", lambda: self.client.diagnostic_detectors(app_id, 3))
         probe("metrics", lambda: self.client.metrics(app_id))
-        probe("activity", lambda: self.client.activity(app_id, 7, 1))
+        probe("activity", lambda: self.client.activity(app_id, 30, 1))
         found = []
         for name, sig in real_sigs.items():
             found += [f"{name}: {gap}" for gap in shapes.gaps(sig, mock_sigs.get(name, {}))]
@@ -355,8 +358,10 @@ class Doctor:
             return None
         source = self.cfg.update_source
         if source and re.match(r"^([a-zA-Z]:\\|\\\\)", source) and not os.path.isdir(source):
-            return Check("Update source", FAIL, f"folder {source} does not exist or is not reachable",
-                         "Check the path (and VPN for a network share), or run install.ps1 again.")
+            # acapilot works without its update feed, so this is a warning, not a failure (it must not exit with 1)
+            return Check("Update source", WARN, f"folder {source} does not exist or is not reachable",
+                         "Check the path (and VPN for a network share), or run install.ps1 again. "
+                         "Updates are unavailable until then; everything else works.")
         result = updates.lookup(source, which=self.which, run=self.run_process)
         where = updates.describe_source(source)
         if result.error:
