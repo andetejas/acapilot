@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.34
+
 - **doctor:** an unreachable update folder is now a warning, not a failure, so `acapilot doctor` no longer exits with
   1 for it (acapilot works without its update feed). `--live` reads 30 days of activity instead of 7 and says
   "nothing to compare" when Azure answers with an empty list, instead of showing a passed check.
@@ -501,6 +503,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
