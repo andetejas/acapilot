@@ -6,6 +6,10 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Replicas now show on real Azure apps:** the app screen stayed on "reading active replicas..." with an empty table
+  when Azure answered `"initContainers": null` (the offline demo always sent an empty list). The table now fills, and
+  if anything on the screen still fails it says so ("could not show replicas: ...") instead of waiting forever.
+
 ## 0.1.30
 
 - **Secret values stay hidden when the team policy is broken:** a configured but invalid or unreadable policy already

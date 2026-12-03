@@ -487,3 +487,52 @@ def test_notify_default_timeouts(monkeypatch):
     app.notify("c", severity="error")
     app.notify("d", timeout=2)
     assert seen == [4.0, 8.0, 15.0, 2]
+
+
+def test_replicas_show_when_azure_sends_null_instead_of_empty_lists(monkeypatch):
+    """Real Azure answers "initContainers": null; the mock always sent []. The replicas table must still fill."""
+    real_revisions = MockAzure.revisions
+    real_replicas = MockAzure.replicas
+
+    def revisions(self, app_id):
+        out = real_revisions(self, app_id)
+        for rev in out:
+            template = rev["properties"]["template"]
+            template["initContainers"] = None
+            template["volumes"] = None
+        return out
+
+    def replicas(self, app_id, revision):
+        out = real_replicas(self, app_id, revision)
+        for rep in out:
+            rep["properties"]["runningStateDetails"] = None
+        return out
+    monkeypatch.setattr(MockAzure, "revisions", revisions)
+    monkeypatch.setattr(MockAzure, "replicas", replicas)
+
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
+            await pilot.press("enter")
+            assert await wait_until(pilot, lambda: isinstance(app.screen, AppScreen) and app.screen.query("#replicas"))
+            table = app.screen.query_one("#replicas", DataTable)
+            assert await wait_until(pilot, lambda: bool(app.screen.meta) and any(
+                replica for (_rev, replica, _container) in app.screen.meta.values()))
+            assert "__loading__" not in {key.value for key in table.rows}
+    run(scenario)
+
+
+def test_a_failing_render_is_reported_not_left_on_the_loading_row(monkeypatch):
+    def broken(self, results):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(AppScreen, "_fill", broken)
+
+    async def scenario():
+        app = make_app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            assert await wait_until(pilot, lambda: app.screen.query_one("#apps", DataTable).row_count > 0)
+            await pilot.press("enter")
+            assert await wait_until(pilot, lambda: any("could not show replicas" in e.text
+                                                       for e in app.notification_history))
+    run(scenario)

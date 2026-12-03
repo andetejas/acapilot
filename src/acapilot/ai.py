@@ -67,7 +67,7 @@ def evidence_packet(app: AppInfo, findings: list, data: dict) -> dict:
             "confidence": _clean_text(finding.confidence, 20),
         })
 
-    notes = [_clean_text(note, 240) for note in data.get("errors", [])[:MAX_ITEMS]]
+    notes = [_clean_text(note, 240) for note in (data.get("errors") or [])[:MAX_ITEMS]]
     return {
         "service": _clean_text(app.name, 100),
         "environment": _clean_text(app.env, 80),
