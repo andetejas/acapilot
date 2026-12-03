@@ -196,7 +196,15 @@ class AppScreen(OperationFlows, K9sScreen):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(replicas_for, revs))
-        call(self._fill, results)
+        try:
+            call(self._fill, results)
+        except Exception as exc:
+            # Never leave "reading active replicas..." on screen forever: say what failed.
+            call(self._note, f"could not show replicas: {type(exc).__name__}: {exc}", C_ALERT)
+            call(self.app.notify, f"{a.name}: could not show replicas ({type(exc).__name__}: {exc}). "
+                 "Press d, then the JSON tab, or --debug to report it.", severity="error", timeout=15)
+            call(self._watch_failed)
+            return
         call(self.app.notify, f"{a.name}: {len(revs)} revision(s)"
              + (" including inactive" if self.show_all else ""), timeout=4)
 
@@ -263,8 +271,9 @@ class AppScreen(OperationFlows, K9sScreen):
         for rev, replicas, err in results:
             name = rev["name"]
             template = _p(rev, "template") or {}
+            # Azure sends "initContainers": null (not []) for an app without init containers
             images = {c.get("name"): c.get("image", "") for c in
-                      template.get("containers", []) + template.get("initContainers", [])}
+                      (template.get("containers") or []) + (template.get("initContainers") or [])}
             active = "yes" if _p(rev, "active") else "no"
             traffic = f"{_p(rev, 'trafficWeight') or 0}%"
             health = _p(rev, "healthState") or "-"
