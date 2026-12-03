@@ -55,8 +55,10 @@ class Doctor:
     """Runs the checks. Everything external is injectable, so the checks can be tested without Azure."""
 
     def __init__(self, cfg: config_mod.Config, config_path: str | None = None, *, which=None,
-                 run=subprocess.run, make_client: Callable | None = None, env=None, system: str | None = None):
+                 run=subprocess.run, make_client: Callable | None = None, env=None, system: str | None = None,
+                 live: bool = False, live_app: str = "", shapes_file: str = ""):
         self.cfg, self.config_path = cfg, config_path
+        self.live, self.live_app, self.shapes_file = live, live_app, shapes_file
         self.which, self.run_process = (which or shutil.which), run
         self.make_client = make_client
         self.env = os.environ if env is None else env
@@ -74,7 +76,7 @@ class Doctor:
     def checks(self) -> Iterator[Check]:
         for name in ("acapilot", "config", "team_policy", "certificates", "az_cli", "sign_in", "azure_access",
                      "container_apps", "log_host", "log_token", "chocolatey", "update_source",
-                     "folder_permissions", "terminal", "crash_logs"):
+                     "folder_permissions", "terminal", "crash_logs", "live"):
             try:
                 result = getattr(self, f"check_{name}")()
             except Exception as exc:  # a check must never stop the others
@@ -193,6 +195,90 @@ class Doctor:
         if missing:
             out.append(Check("Subscription filter", WARN, f"not found or not accessible: {', '.join(missing)}",
                              "Fix 'subscriptions' in the config file, or ask for Reader access."))
+        return out
+
+    def check_live(self) -> list[Check] | None:
+        """--live: read one real app (GET only) and compare the shape of Azure's answers with the offline mock.
+
+        Reports fields Azure sends as null and fields or types the mock never produces, so the next "works in the
+        demo, empty on a real app" bug is found here. No values are printed or written, only field names and types.
+        """
+        if not self.live:
+            return None
+        if not self.client or not self.subscriptions:
+            return [Check("Live check", SKIP, "needs a working Azure sign-in (see above)")]
+        from . import shapes
+        from .mock import MockAzure
+        ids = [s["subscriptionId"] for s in self.subscriptions if s.get("subscriptionId")]
+        wanted = self.live_app.replace("'", "")
+        where = f"| where name =~ '{wanted}' " if wanted else ""
+        query = ("resources | where type =~ 'microsoft.app/containerapps' " + where
+                 + "| project id | order by id asc | take 1")
+        try:
+            rows = self.client.graph(query, ids)
+        except Exception as exc:
+            return [Check("Live check", FAIL, f"could not list apps: {redact(str(exc))[:200]}")]
+        if not rows:
+            return [Check("Live check", WARN,
+                          f"no app named {wanted!r} found" if wanted else "no container apps visible")]
+        app_id = rows[0]["id"]
+        out = [Check("Live target", INFO,
+                     f"{app_id.rsplit('/', 1)[-1]} (read-only: GET requests only, no values kept)")]
+        mock = MockAzure(azure_nulls=False)
+        mock_id = mock.rows[0]["id"]
+        mock_revs = mock.revisions(mock_id)
+        mock_sigs = {
+            "app": shapes.signature(mock.app(mock_id)),
+            "revisions": shapes.signature(mock_revs),
+            "replicas": shapes.signature(mock.replicas(mock_id, mock_revs[0]["name"])),
+            "detectors": shapes.signature(mock.diagnostic_detectors(mock_id, 3)),
+            "metrics": shapes.signature(mock.metrics(mock_id)),
+            "activity": shapes.signature(mock.activity(mock_id)),
+        }
+        real_sigs: dict[str, dict] = {}
+
+        def probe(name: str, call) -> None:
+            try:
+                document = call()
+            except Exception as exc:
+                out.append(Check(f"Live {name}", WARN, f"could not read: {redact(str(exc))[:180]}",
+                                 "Reader (and Monitoring Reader for metrics) is needed; the app works without it."))
+                return
+            sig = shapes.signature(document)
+            real_sigs[name] = sig
+            null_paths = shapes.nulls(sig)
+            note = f"{len(sig)} fields"
+            if null_paths:
+                note += f", {len(null_paths)} sent as null (e.g. {', '.join(null_paths[:3])})"
+            out.append(Check(f"Live {name}", PASS, note))
+            return document
+
+        probe("app", lambda: self.client.app(app_id))
+        revisions = probe("revisions", lambda: self.client.revisions(app_id)) or []
+        active = next((r for r in revisions if (r.get("properties") or {}).get("active")), None)
+        if active:
+            probe("replicas", lambda: self.client.replicas(app_id, active["name"]))
+        else:
+            out.append(Check("Live replicas", SKIP, "no active revision to read replicas from"))
+        probe("detectors", lambda: self.client.diagnostic_detectors(app_id, 3))
+        probe("metrics", lambda: self.client.metrics(app_id))
+        probe("activity", lambda: self.client.activity(app_id, 7, 1))
+        found = []
+        for name, sig in real_sigs.items():
+            found += [f"{name}: {gap}" for gap in shapes.gaps(sig, mock_sigs.get(name, {}))]
+        if found:
+            out.append(Check("Mock vs Azure", INFO, f"{len(found)} difference{'s' if len(found) != 1 else ''}: "
+                             + "; ".join(found[:4]) + (" ..." if len(found) > 4 else ""),
+                             "Not a problem for you: send the file from --shapes so the demo data can be matched."))
+        else:
+            out.append(Check("Mock vs Azure", PASS, "the demo data has every field and type this app sent"))
+        if self.shapes_file:
+            try:
+                with open(self.shapes_file, "w", encoding="utf-8") as fh:
+                    json.dump({"acapilot": __version__, "shapes": real_sigs}, fh, indent=1, sort_keys=True)
+                out.append(Check("Shapes file", INFO, f"written to {self.shapes_file} (field names and types only)"))
+            except OSError as exc:
+                out.append(Check("Shapes file", WARN, f"could not write {self.shapes_file}: {exc}"))
         return out
 
     def check_container_apps(self) -> Check | None:
@@ -374,7 +460,7 @@ def report_text(results: list[Check]) -> str:
 
 
 def run(cfg: config_mod.Config, config_path: str | None = None, make_client: Callable | None = None,
-        console=None) -> int:
+        console=None, **live_options) -> int:
     """Print each check as it finishes; exit code 1 when something failed."""
     from rich.console import Console
     from rich.text import Text
@@ -382,7 +468,7 @@ def run(cfg: config_mod.Config, config_path: str | None = None, make_client: Cal
     console.print(Text(f"acapilot doctor · {__version__}", style="bold"))
     results = []
     from rich.table import Table
-    for check in Doctor(cfg, config_path, make_client=make_client).checks():
+    for check in Doctor(cfg, config_path, make_client=make_client, **live_options).checks():
         results.append(check)
         mark, label, style = MARK[check.status]
         mark = glyphs.text(mark)

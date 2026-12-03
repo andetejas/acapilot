@@ -44,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mock", action="store_true", help="use fake data, no Azure needed")
     p.add_argument("--doctor", action="store_true",
                    help="check Azure CLI, sign-in, network, config and updates, then exit (same as: acapilot doctor)")
+    p.add_argument("--live", action="store_true",
+                   help="with doctor: read one real app (GET only) and compare Azure's answers with the demo data")
+    p.add_argument("--app", metavar="NAME", default="",
+                   help="with doctor --live: the app to read (default: the first one)")
+    p.add_argument("--shapes", metavar="FILE", default="",
+                   help="with doctor --live: write the field names and types seen (no values) to FILE")
     auth = p.add_mutually_exclusive_group()
     auth.add_argument("--login", action="store_true", help="run 'az login' and exit")
     auth.add_argument("--logout", action="store_true", help="run 'az logout' and exit")
@@ -192,7 +198,7 @@ def _doctor(args, cfg) -> int:
             return MockAzure()
         from .azure import AzureClient
         return AzureClient(cfg.ca_bundle or None, 2)
-    return doctor.run(cfg, args.config, make_client)
+    return doctor.run(cfg, args.config, make_client, live=args.live, live_app=args.app, shapes_file=args.shapes)
 
 def _run_auth_command(action: str) -> None:
     az = shutil.which("az")

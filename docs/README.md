@@ -8,5 +8,6 @@
 | [SECURITY](../SECURITY.md) | What acapilot stores, what it masks, how to report a vulnerability |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Development setup, tests, conventions |
 | [GOVERNANCE](../GOVERNANCE.md) | How decisions and merges work |
+| [Verified on real Azure](verified.md) | What has been tried on real Azure, and how to check your own apps |
 | [Roadmap](roadmap.md) | What is planned and in which order |
 | [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md) | Licences of what ships inside the executable |
