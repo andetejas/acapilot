@@ -6,6 +6,14 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **`acapilot doctor --live`:** reads one real app with GET requests only and reports fields Azure sends as `null` and
+  where the demo data differs from real answers. `--app NAME` picks the app, `--shapes FILE` saves field names and
+  types (no values) for a bug report. New page `docs/verified.md` lists what has been tried on real Azure and how to
+  check your own apps.
+- **The demo can answer like Azure:** `ACAPILOT_MOCK_NULLS=1` makes `--mock` send empty values as `null`. A new test
+  opens every screen with those answers (this is how the empty replicas table of 0.1.31 would have been caught).
+- **CI names the failed tests:** a failed test run lists each failed test and its first error line in the run summary.
+
 ## 0.1.31
 
 - **Replicas now show on real Azure apps:** the app screen stayed on "reading active replicas..." with an empty table

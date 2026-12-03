@@ -201,6 +201,12 @@ sign-in notice appears and the app list keeps its last known data until you sign
 Azure access, visible app count, log-host TLS, install/update source, and crash logs. It explains how to fix failed
 checks, changes nothing, and exits with code 1 when a required fix is needed. It is the first step when setup fails.
 
+`acapilot doctor --live [--app NAME] [--shapes FILE]` goes one step further: it reads one real app with GET requests
+only (the app, its revisions and replicas, detectors, metrics and recent activity) and reports which fields Azure
+sends as `null` and where the offline demo data differs from what Azure really sends. `--shapes FILE` saves the
+field names and value types (never values, and free-form names such as tags are removed) so you can attach it to a
+bug report. See [docs/verified.md](docs/verified.md) for what has been tried on real Azure.
+
 ## Use the app
 
 The Apps screen opens first. A typical workflow:
@@ -439,6 +445,8 @@ acapilot [options]
       --debug [PATH]         Write an Azure-call debug log
       --mock                 Use offline sample data
       --doctor               Check setup and exit (same as: acapilot doctor)
+      --live [--app NAME] [--shapes FILE]
+                             With doctor: read one real app (GET only) and compare with the demo data
       --login / --logout     Manage Azure CLI sign-in and exit
       --version              Print the version
 

@@ -59,11 +59,32 @@ jobs:
       # Coverage may not drop below 75% (about 85% at 0.1.10). The UI tests mostly wait, so they run in parallel
       # (-n 4 even on 2-core runners): about 1 minute instead of 3-4. worksteal rebalances when one worker gets the
       # slow UI tests; --timeout turns a hung test into a failure with a traceback instead of a 6-hour job.
-      - run: pytest -n 4 --dist worksteal --timeout=180 --cov=acapilot --cov-report=term-missing --cov-fail-under=75
+      - run: pytest -n 4 --dist worksteal --timeout=180 -rfE --tb=short --junitxml=pytest-junit.xml --cov=acapilot --cov-report=term-missing --cov-fail-under=75
         env:
           # Windows runners are the slowest; make the demo backend 3x slower there so a test that relies on timing
           # instead of waiting for a condition fails in the pull request, not after the merge.
           ACAPILOT_MOCK_SLOW: ${{ runner.os == 'Windows' && '3' || '1' }}
+      # Name every failed test with the first line of its error in the run summary, so a failure can be read (and
+      # reported) without opening the full log.
+      - name: Failed tests
+        if: failure()
+        shell: python
+        run: |
+          import os, xml.etree.ElementTree as ET
+          lines = []
+          try:
+              root = ET.parse("pytest-junit.xml").getroot()
+          except (OSError, ET.ParseError):
+              root = None
+          for case in (root.iter("testcase") if root is not None else []):
+              bad = case.find("failure") if case.find("failure") is not None else case.find("error")
+              if bad is not None:
+                  first = (bad.get("message") or "").strip().splitlines()[:1]
+                  lines.append(f"- `{case.get('classname')}::{case.get('name')}`: {first[0][:200] if first else ''}")
+          text = "### Failed tests (${{ matrix.os }}, Python ${{ matrix.python }})\n\n" + ("\n".join(lines) or "none recorded (the job failed before or after the tests)")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(text + "\n")
+          print(text)
 
   shellcheck:
     # Lint job: shell scripts and, once for the whole matrix, ruff.

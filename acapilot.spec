@@ -52,6 +52,7 @@ a = Analysis(
         "acapilot.compare",
         "acapilot.crash",
         "acapilot.masking",
+        "acapilot.shapes",
         "acapilot.doctor",
         "acapilot.evidence",
         "acapilot.branding",

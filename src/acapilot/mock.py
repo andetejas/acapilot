@@ -21,10 +21,41 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds * max(factor, 0.0))
 
 
-class MockAzure:
-    """Fake data so the UI can be tried without Azure (--mock)."""
+def azure_shaped(value, _top: bool = True):
+    """Copy of an answer the way real Azure often sends it: an empty list, object or string becomes null.
 
-    def __init__(self) -> None:
+    The top-level answer keeps its type (a list of revisions stays a list). Nested empties become None, for example
+    "initContainers": null, "volumes": null, "runningStateDetails": null. Code that only ever met [] and "" in the mock
+    broke on real apps (the replicas table, 0.1.31).
+    """
+    if isinstance(value, dict):
+        out = {k: azure_shaped(v, False) for k, v in value.items()}
+    elif isinstance(value, list):
+        out = [azure_shaped(v, False) for v in value]
+    else:
+        out = value
+    if not _top and isinstance(out, (dict, list, str)) and not out:
+        return None
+    return out
+
+
+# Answers that Azure fills with nulls for anything that is empty.
+_AZURE_SHAPED = ("app", "revisions", "replicas", "diagnostic_detectors", "activity", "metrics")
+
+
+class MockAzure:
+    """Fake data so the UI can be tried without Azure (--mock).
+
+    azure_nulls=True (or ACAPILOT_MOCK_NULLS=1) sends empty values as null, like real Azure does.
+    """
+
+    def __init__(self, azure_nulls: bool | None = None) -> None:
+        if azure_nulls is None:
+            azure_nulls = os.environ.get("ACAPILOT_MOCK_NULLS", "") not in ("", "0")
+        if azure_nulls:
+            for name in _AZURE_SHAPED:
+                plain = getattr(self, name)
+                setattr(self, name, (lambda fn: lambda *a, **k: azure_shaped(fn(*a, **k)))(plain))
         self.rows, self.revs, self.scenario = [], {}, {}
         self.restart_generation = {}
         scenarios = ["up", "up", "idle", "revfail", "up", "unhealthy", "failed", "up"]
