@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.32
+
 - **`acapilot doctor --live`:** reads one real app with GET requests only and reports fields Azure sends as `null` and
   where the demo data differs from real answers. `--app NAME` picks the app, `--shapes FILE` saves field names and
   types (no values) for a bug report. New page `docs/verified.md` lists what has been tried on real Azure and how to
@@ -491,6 +493,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
