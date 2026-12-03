@@ -100,3 +100,11 @@ def test_a_probe_that_fails_is_a_warning_and_the_rest_still_run():
 def test_live_check_needs_a_sign_in():
     d = doctor.Doctor(Config(), live=True)
     assert [c.status for c in d.check_live()] == [doctor.SKIP]
+
+
+def test_an_empty_answer_is_reported_as_nothing_to_compare_not_as_a_passed_check():
+    client = LiveClient()
+    client.activity = lambda *args, **kwargs: []
+    by_name = {c.name: c for c in live_doctor(client).check_live()}
+    assert by_name["Live activity"].status == doctor.INFO
+    assert "nothing to compare" in by_name["Live activity"].detail
