@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.35
+
 - **What changed? (`D` or `:diff app`):** compares two revisions of an app on image, resources, scale, environment
   variables and probes. The default is the newest revision against the last healthy one (or the one before it when the
   newest is healthy). On the app screen, `D` on a revision row compares it with the revision created before it. `a`
@@ -509,6 +511,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
