@@ -99,6 +99,7 @@ still in `assets/demos/`. These demos are separate from the static SVG regressio
 | **Apps** | Inventory across selected subscriptions, with status, image, replicas, region, deployment time and a preview. Search, filter, sort or show problem apps only. |
 | **Why?** (`w`) | Diagnosis from revisions, replicas, Azure events and recent container output, with evidence, confidence and next steps. |
 | **Compare** (`c`) | Side-by-side image, revision, resource, scaling, environment-variable, probe, ingress and identity differences. Secret values are never read for comparison. |
+| **What changed?** (`D`) | Two revisions of one app side by side: image, resources, scale, environment variables and probes. Defaults to the newest revision against the last healthy one. |
 | **Logs** (`l`) | App output and Azure system events in one stream. Filter, pause, mark, copy or save lines. |
 | **Describe** (`d`) | App and revision configuration in tabs, with secret values masked. |
 | **Details** (`Enter`) | Revisions, traffic, replicas and containers; restart a revision after confirmation. |
@@ -297,6 +298,18 @@ asks you to choose when several matches exist. It compares:
 
 Only differences are shown by default. `a` shows all fields, `s` swaps sides, and `y` copies a report. `≈` means only
 an environment name differs; `◀` and `▶` mean a value exists on one side only.
+
+### What changed? (`D`)
+
+Press `D` on an app (or type `:diff billing-api`) to compare two of its revisions. On the Apps list the pair is the
+newest revision against the last healthy one; if the newest is healthy, it is compared with the revision before it.
+On the app screen, `D` on a revision row compares that revision with the one created just before it.
+
+It compares the template each revision was created from: image and tag, CPU and memory, min/max replicas and scale
+rules, environment variables (secret references by name, secret-like values masked and fingerprinted) and probes.
+`a` shows every item, `s` swaps the sides, `[` and `]` compare with an older or newer revision, and `y` copies a
+report for a ticket or chat. A change outside the template (traffic split, a restart, secret values, a Key Vault
+change) does not show here; use the activity list on the metrics screen (`m`) for those.
 
 ### Metrics, changes, details and logs
 

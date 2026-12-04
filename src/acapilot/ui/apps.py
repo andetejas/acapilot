@@ -56,6 +56,7 @@ class AppsScreen(OperationFlows, K9sScreen):
         Binding("r", "reload", "Refresh", show=False),
         Binding("w", "why", "Why failing?"),
         Binding("c", "compare", "Compare envs"),
+        Binding("D", "revdiff", "What changed?", show=False),
         Binding("m", "metrics", "Metrics & changes"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
@@ -1216,6 +1217,9 @@ class AppsScreen(OperationFlows, K9sScreen):
             self.app.push_screen(DescribeScreen(target))
         elif verb == "compare":
             start_compare(self.app, target, self.all_apps)
+        elif verb == "diff":
+            from .revdiff import RevDiffScreen
+            self.app.push_screen(RevDiffScreen(target))
         elif verb in POWER_VERBS:
             self.confirm_power(target, verb)
 
@@ -1288,6 +1292,11 @@ class AppsScreen(OperationFlows, K9sScreen):
     def action_why(self) -> None:
         if app := self._selected():
             self.app.push_screen(DiagnoseScreen(app))
+
+    def action_revdiff(self) -> None:
+        if app := self._selected():
+            from .revdiff import RevDiffScreen
+            self.app.push_screen(RevDiffScreen(app))
 
     def action_compare(self) -> None:
         if app := self._selected():

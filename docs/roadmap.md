@@ -17,7 +17,7 @@ evidence, and offer the safe next step. Order can change; releases are small.
 
 | Step | What | Why first |
 | --- | --- | --- |
-| What changed? | Revision diff (image, environment, scale, probes, ingress) with "newest vs last healthy" as the default, and an Express badge | The first question in any incident |
+| What changed? | Revision diff shipped (`D`). Still to come: suspect-change ranking with visible reasons, and an Express badge | The first question in any incident |
 | Evidence bundle | One key to export masked findings and evidence as markdown and JSON | Reuses the AI evidence code; hands clean facts to a ticket or the portal |
 | Checkup | One A to F health grade and `acapilot checkup --json` for CI | Same rules in the TUI and in a pipeline |
 
