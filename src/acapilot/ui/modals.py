@@ -45,6 +45,8 @@ class HelpScreen(ModalScreen):
                      ("", "motions are off while a text box has focus"))),
         ("App detail", (("enter / l", "logs for the selected replica"), ("w", "why is it failing?"),
                         ("d", "describe this revision"),
+                        ("D", "what changed? this revision against the one before it (none selected: newest "
+                              "against the last healthy)"),
                         ("x / X", "shell: new tab / here"), ("R", "restart revision"),
                         ("T", "stop the whole app (stopped apps: start it)"),
                         ("a", "show inactive revisions too"), ("n", "recent notifications"), ("r", "refresh"),
@@ -56,6 +58,9 @@ class HelpScreen(ModalScreen):
         ("Compare", (("a", "show every item / only differences"), ("s", "swap sides"),
                      ("y", "copy the differences for a ticket or chat"), ("r", "read both apps again"),
                      ("esc", "back"))),
+        ("Revision diff", (("a", "show every item / only differences"), ("s", "swap sides"),
+                           ("[ / ]", "compare with an older / newer revision"),
+                           ("y", "copy the differences for a ticket or chat"), ("r", "read again"), ("esc", "back"))),
         ("Describe", (("1-7", "overview, service, containers, env, secrets, scale, json"),
                       ("s", "show / hide secret values"), ("y", "copy selected value"),
                       ("e", "edit the selected plain env var (tab 4; secret references are not editable)"),

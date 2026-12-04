@@ -29,13 +29,14 @@ from .restart import OperationFlows, apply_power_result
 
 class AppScreen(OperationFlows, K9sScreen):
     AUTO_FOCUS = "#replicas"
-    HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("d", "Describe"), ("x", "Shell tab"), ("R", "Restart rev"),
-             ("m", "Metrics"))
+    HINTS = (("enter", "Logs"), ("w", "Why failing?"), ("D", "What changed?"), ("d", "Describe"),
+             ("x", "Shell tab"), ("R", "Restart rev"))
     HELP_SECTION = "App detail"
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
+        Binding("D", "revdiff", "What changed?"),
         Binding("w", "why", "Why failing?"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
@@ -366,6 +367,11 @@ class AppScreen(OperationFlows, K9sScreen):
         meta = self._selected_meta(need_replica=False) if self.query_one("#replicas", DataTable).row_count else None
         rev = next((r for r in self.target.revisions if meta and r["name"] == meta[0]), None)
         self.app.push_screen(DescribeScreen(self.target, rev))
+
+    def action_revdiff(self) -> None:
+        from .revdiff import RevDiffScreen
+        meta = self._selected_meta(need_replica=False) if self.query_one("#replicas", DataTable).row_count else None
+        self.app.push_screen(RevDiffScreen(self.target, meta[0] if meta else None))
 
     def action_restart(self) -> None:
         if not self.app.guard(self.target.env, "restarting a revision", resource=self.target.id):

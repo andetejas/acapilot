@@ -6,6 +6,12 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **What changed? (`D` or `:diff app`):** compares two revisions of an app on image, resources, scale, environment
+  variables and probes. The default is the newest revision against the last healthy one (or the one before it when the
+  newest is healthy). On the app screen, `D` on a revision row compares it with the revision created before it. `a`
+  shows every item, `s` swaps sides, `[` and `]` pick an older or newer comparison, `y` copies a report. Secret values
+  stay masked. The Metrics hint on the app screen moved to the help (`?`) to keep the footer at six hints.
+
 ## 0.1.34
 
 - **doctor:** an unreachable update folder is now a warning, not a failure, so `acapilot doctor` no longer exits with
