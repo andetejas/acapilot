@@ -9,7 +9,8 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Input, Label, Select, Static
+from textual.widgets import Button, DataTable, Input, Label, OptionList, Select, Static
+from textual.widgets.option_list import Option
 
 from .. import envedit
 from ..branding import C_ACTION, C_KEY, C_LABEL, C_SCOPE
@@ -29,12 +30,13 @@ class HelpScreen(ModalScreen):
                        ("R", "restart the active revision; asks first"),
                        ("T", "stop the app (stopped apps: start it); asks first"),
                        ("/", "search by app, environment, status, image or region"),
-                       ("ctrl+p", "search apps and app actions"), ("click headers / s", "sort rows"),
+                       ("ctrl+p", "search apps and app actions"),
+                       ("ctrl+t", "change the colour theme (also :theme NAME)"), ("click headers / s", "sort rows"),
                        ("s / S", "cycle sort field / reverse sort order"),
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
                        (":", "command line (tab completes): logs|why|metrics|describe|compare|diff|start|stop <app>, "
-                              "env <x>, sub <x>, problems, unpinned, all, help, quit"),
+                              "theme NAME, env <x>, sub <x>, problems, unpinned, all, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
                        ("K", "Azure logout"),
@@ -345,6 +347,51 @@ class FilterScreen(ModalScreen[dict | None]):
 
     def key_c(self) -> None:
         self.clear()
+
+
+class ThemeScreen(ModalScreen[str | None]):
+    """Choose a colour theme. Each row shows its name and a few of its colours."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    DEFAULT_CSS = """
+    ThemeScreen { align: center middle; }
+    ThemeScreen #dialog { width: 64; height: auto; max-height: 90%; padding: 1 2; border: round $primary;
+                          background: $surface; }
+    ThemeScreen OptionList { height: auto; max-height: 14; margin: 1 0; }
+    """
+
+    def __init__(self, current: str) -> None:
+        super().__init__()
+        self.current = current
+
+    def _row(self, name: str) -> Text:
+        from .. import branding
+        colours = {**branding.DEFAULT_COLOURS, **{branding.THEME_KEYS[k]: v for k, v in branding.PRESETS[name].items()}}
+        row = Text(f"{'●' if name == self.current else ' '} {name:<14}")
+        for attr in ("C_OK", "C_ALERT", "C_WARN", "C_KEY", "C_SCOPE", "C_APP"):
+            row.append("██ ", style=colours[attr])
+        return row
+
+    def compose(self) -> ComposeResult:
+        from .. import branding
+        with Vertical(id="dialog"):
+            yield Static(Text("Theme", style=f"bold {C_LABEL}"))
+            yield OptionList(*[Option(self._row(name), id=name) for name in branding.PRESETS], id="themes")
+            yield Label(Text("↑/↓ choose   enter apply   esc cancel. The screen redraws and your place is kept.",
+                             style="dim"))
+
+    def on_mount(self) -> None:
+        from .. import branding
+        options = self.query_one("#themes", OptionList)
+        options.highlighted = list(branding.PRESETS).index(self.current) if self.current in branding.PRESETS else 0
+        options.focus()
+
+    @on(OptionList.OptionSelected, "#themes")
+    def chosen(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option.id)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class NotificationsScreen(ModalScreen):

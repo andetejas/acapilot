@@ -136,14 +136,29 @@ def main(argv: list[str] | None = None) -> None:
         except ImportError as exc:  # pragma: no cover
             sys.exit(f"Missing dependency ({exc.name}). Run:  pip install 'acapilot'")
 
-    from .ui.app import Acapilot
-    app = Acapilot(az, cfg.env, cfg.subscriptions, cfg.refresh, cfg.parallel, cfg.shell,
-                args.mock, cfg.exec_mode, config=cfg)
-    app.run()
+    while True:
+        from .ui.app import Acapilot
+        app = Acapilot(az, cfg.env, cfg.subscriptions, cfg.refresh, cfg.parallel, cfg.shell,
+                    args.mock, cfg.exec_mode, config=cfg)
+        app.run()
+        if not getattr(app, "theme_switch", ""):
+            break
+        _reload_ui(cfg, app.theme_switch)   # a theme was chosen inside the app: redraw with it, same sign-in
     if cfg.note:
         print(cfg.note)
     if app.return_code:
         sys.exit(app.return_code)
+
+
+def _reload_ui(cfg, preset: str) -> None:
+    """Apply a new theme and load the screens again, because they copy the colours when they are imported.
+
+    Only the ui modules are dropped. The Azure client, the sign-in and the remembered filters and selection stay.
+    """
+    cfg.theme_preset = preset
+    branding.apply_theme(cfg.theme, preset)
+    for name in [m for m in sys.modules if m == "acapilot.ui" or m.startswith("acapilot.ui.")]:
+        del sys.modules[name]
 
 
 def _fix_certs(argv: list[str]) -> int:

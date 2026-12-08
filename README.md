@@ -388,6 +388,9 @@ theme_preset = "default"             # default | high-contrast | mono | nord | d
 Other settings include `logs`, `exec`, `shell`, `show_secrets`, `theme` and `pipelines`. `NO_COLOR` selects the
 monochrome theme.
 
+Press `ctrl+t` (or type `:theme nord`) to change the theme without leaving the app. The choice is saved as
+`theme_preset` and the screen redraws with it; your sign-in, filters and selection are kept.
+
 Themes (`--theme NAME` or `theme_preset`): `default`, `high-contrast`, `mono`, and the dark presets `nord`,
 `dracula`, `gruvbox` and `solarized`. Individual colours can still be overridden in `[theme]`. The font is your
 terminal's: choose it in the terminal's own settings (a monospaced font with box-drawing characters, such as Cascadia
