@@ -88,6 +88,22 @@ def test_high_contrast_pairs_meet_wcag_aa(restore_theme):
     assert not failures, failures
 
 
+def test_every_preset_is_readable(restore_theme):
+    """Every preset: text is at least 4.5:1 on the screen, dialog and panel colours, and badge text stays legible."""
+    texts = ("label", "value", "key", "action", "scope", "alert", "ok", "border", "warn", "deploying", "stopped",
+             "muted", "app")
+    for name in branding.PRESETS:
+        branding.apply_theme({}, name)
+        c = {key: getattr(branding, attr) for key, attr in branding.THEME_KEYS.items()}
+        failures = [(name, t, s, round(contrast(c[t], c[s]), 2)) for t in texts
+                    for s in ("background", "surface", "panel") if contrast(c[t], c[s]) < 4.5]
+        failures += [(name, "black on", f) for f in ("alert", "ok", "warn", "key", "label", "border", "app")
+                     if contrast("#000000", c[f]) < 4.5]
+        if name != "default":   # the default's System badge predates this check and stays unchanged
+            failures += [(name, "white on", f) for f in ("system", "selection") if contrast("#ffffff", c[f]) < 4.5]
+        assert not failures, failures
+
+
 def test_preset_then_user_overrides(restore_theme):
     branding.apply_theme({"label": "#123456"}, "high-contrast")
     assert branding.C_LABEL == "#123456"                       # the user's override wins

@@ -92,6 +92,30 @@ PRESETS: dict[str, dict[str, str]] = {
         "stopped": "#d0d0d0", "muted": "#9a9a9a", "app": "#ffffff", "system": "#5a5a5a",
         "background": "#000000", "surface": "#000000", "panel": "#262626", "hover": "#1c1c1c",
         "focus": "#303030", "selection": "#4a4a4a"},
+    # Nord: cool blue-grey. Readability is checked in tests/test_theme.py.
+    "nord": {
+        "label": "#ebcb8b", "value": "#eceff4", "key": "#8fc4d3", "action": "#e5e9f0", "scope": "#ceb4c9",
+        "alert": "#dfb0b4", "ok": "#acc498", "border": "#a9bfd5", "warn": "#ebcb8b", "deploying": "#ceb4c9",
+        "stopped": "#e1b2a3", "muted": "#b4bccb", "app": "#9ac3c2", "system": "#56779e", "background": "#2e3440",
+        "surface": "#3b4252", "panel": "#434c5e", "hover": "#3b4252", "focus": "#4c566a", "selection": "#56779e"},
+    # Dracula: purple and neon accents on a dark grey. Readability is checked in tests/test_theme.py.
+    "dracula": {
+        "label": "#f1fa8c", "value": "#f8f8f2", "key": "#8be9fd", "action": "#f8f8f2", "scope": "#ff79c6",
+        "alert": "#ff7777", "ok": "#50fa7b", "border": "#bd93f9", "warn": "#f1fa8c", "deploying": "#bd93f9",
+        "stopped": "#ffb86c", "muted": "#b0b8d8", "app": "#8be9fd", "system": "#6d4fc2", "background": "#282a36",
+        "surface": "#2f3242", "panel": "#343746", "hover": "#303341", "focus": "#44475a", "selection": "#44475a"},
+    # Gruvbox: warm retro browns, dark. Readability is checked in tests/test_theme.py.
+    "gruvbox": {
+        "label": "#fabd2f", "value": "#ebdbb2", "key": "#88a99c", "action": "#ebdbb2", "scope": "#d68da1",
+        "alert": "#fc7c6d", "ok": "#b8bb26", "border": "#88a99c", "warn": "#fabd2f", "deploying": "#d68da1",
+        "stopped": "#fe8019", "muted": "#afa18e", "app": "#8ec07c", "system": "#7a4f8a", "background": "#282828",
+        "surface": "#32302f", "panel": "#3c3836", "hover": "#32302f", "focus": "#504945", "selection": "#504945"},
+    # Solarized Dark: low-contrast teal base. Readability is checked in tests/test_theme.py.
+    "solarized": {
+        "label": "#c19c29", "value": "#eee8d5", "key": "#4cb0a8", "action": "#95a3a3", "scope": "#e482b2",
+        "alert": "#ea8482", "ok": "#99a929", "border": "#5aa7dd", "warn": "#c19c29", "deploying": "#989cd6",
+        "stopped": "#de8c6a", "muted": "#95a3a3", "app": "#4cb0a8", "system": "#6a6fc0", "background": "#002b36",
+        "surface": "#073642", "panel": "#0b3c49", "hover": "#073642", "focus": "#124a58", "selection": "#217ab9"},
 }
 
 

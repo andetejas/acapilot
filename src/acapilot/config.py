@@ -108,7 +108,7 @@ KNOWN_KEYS = {"env": str, "subscriptions": list, "refresh": int, "parallel": int
               "pipelines": dict}
 CHOICES = {"exec": ("auto", "window", "inline"), "logs": ("auto", "rest", "la", "az"),
            "glyphs": ("auto", "unicode", "safe"),
-           "theme_preset": ("default", "high-contrast", "mono")}
+           "theme_preset": ("default", "high-contrast", "mono", "nord", "dracula", "gruvbox", "solarized")}
 
 
 def _as_list(value) -> list:
@@ -319,7 +319,7 @@ glyphs = "auto"          # auto | unicode | safe
 # deployed deployer detail (status, name, replicas and detail always stay).
 # columns = ["status", "env", "name", "replicas", "detail"]
 # Colour preset, applied before [theme]. With NO_COLOR set and no preset here, mono is used.
-# theme_preset = "default"   # default | high-contrast | mono
+# theme_preset = "default"   # default | high-contrast | mono | nord | dracula | gruvbox | solarized
 
 [ai]
 enabled = false

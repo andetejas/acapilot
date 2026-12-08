@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **More themes:** `nord`, `dracula`, `gruvbox` and `solarized` (all dark) join `default`, `high-contrast` and `mono`.
+  Choose one with `--theme NAME` or `theme_preset` in the config file; `[theme]` overrides still apply on top. A test
+  checks that text is readable (at least 4.5:1) on every preset. Fonts are the terminal's own setting; the README says
+  which ones look best.
+
 ## 0.1.38
 
 - **Hand-off: evidence bundle and postmortem draft.** Press `B` on an app (Apps list or app screen) to copy an
