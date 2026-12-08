@@ -37,6 +37,7 @@ class AppScreen(OperationFlows, K9sScreen):
         Binding("l", "logs", "Logs"),
         Binding("d", "describe", "Describe"),
         Binding("D", "revdiff", "What changed?"),
+        Binding("B", "bundle", "Evidence bundle", show=False),
         Binding("w", "why", "Why failing?"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
@@ -372,6 +373,10 @@ class AppScreen(OperationFlows, K9sScreen):
         from .revdiff import RevDiffScreen
         meta = self._selected_meta(need_replica=False) if self.query_one("#replicas", DataTable).row_count else None
         self.app.push_screen(RevDiffScreen(self.target, meta[0] if meta else None))
+
+    def action_bundle(self) -> None:
+        from .handoff import copy_bundle
+        copy_bundle(self.app, self.target)
 
     def action_restart(self) -> None:
         if not self.app.guard(self.target.env, "restarting a revision", resource=self.target.id):
