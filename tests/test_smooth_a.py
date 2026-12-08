@@ -77,3 +77,32 @@ def test_command_line_runs_app_verbs_and_completes_with_tab():
             await pilot.press("enter")
             assert await wait_until(pilot, lambda: isinstance(app.screen, DiagnoseScreen))
     run(scenario)
+
+
+def test_every_visible_key_of_every_screen_is_in_its_help_section():
+    """A key that works but is not in the help (?) is invisible. The footer shows at most six hints, so the help
+    section is where every other key has to be listed."""
+    from acapilot.ui import apps, audit, modals, revdiff  # noqa: F401  (register the screens)
+    from acapilot.ui.chrome import K9sScreen
+
+    names = {"escape": "esc", "slash": "/", "colon": ":", "question_mark": "?", "left_square_bracket": "[",
+             "right_square_bracket": "]", "tab": "tab"}
+
+    def subclasses(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from subclasses(sub)
+    sections = {title: {part.strip() for key, _text in rows for part in key.split(" / ")}
+                for title, rows in modals.HelpScreen.SECTIONS}
+    missing = []
+    for cls in set(subclasses(K9sScreen)):
+        if not cls.HELP_SECTION:
+            continue
+        listed = sections[cls.HELP_SECTION]
+        for binding in cls.BINDINGS:
+            key = names.get(binding.key, binding.key)
+            if key in ("esc", "tab", "ctrl+p") or key.isdigit():
+                continue                                        # navigation keys are described once, at the top
+            if key not in listed:
+                missing.append(f"{cls.__name__}: {key}")
+    assert not missing, "keys missing from the help screen: " + ", ".join(sorted(missing))

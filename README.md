@@ -468,6 +468,20 @@ acapilot fix-certs [--check]
 acapilot export-ca [--output PATH]
 ```
 
+### Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `ACAPILOT_CONFIG` | Path of the config file (same as `--config`). |
+| `ACAPILOT_POLICY` / `ACAPILOT_TEAM_POLICY` | Path of the policy files (see Permissions and safety). |
+| `ACAPILOT_AUDIT_PATH` | Where the local audit log is written. |
+| `ACAPILOT_CA_BUNDLE` | Extra CA certificate bundle for corporate proxies. |
+| `ACAPILOT_CRASH_DIR` | Folder for crash reports (default `~/.acapilot/crash`). |
+| `ACAPILOT_VIEW_STATE` | File that remembers sort, filter and view choices. |
+| `ACAPILOT_MOCK_NULLS` | With `--mock`, answer the way real Azure does (`null` for empty lists). |
+| `ACAPILOT_MOCK_SLOW` | With `--mock`, slow every simulated call down by this factor. |
+| `ACAPILOT_STATIC` | Fixed clock and no animation; used by the snapshot tests. |
+
 ## How it works
 
 ```mermaid

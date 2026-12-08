@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Help (`?`) is complete again:** the app screen now lists `m` (metrics and who changed the app), `o` (open in the
+  Azure portal) and `u` (open the app URL), and the apps list lists `D` and `:diff`. A new test fails when a visible key
+  is missing from its screen's help.
+- README: environment variables are documented in one table.
+
 ## 0.1.35
 
 - **What changed? (`D` or `:diff app`):** compares two revisions of an app on image, resources, scale, environment
