@@ -14,14 +14,28 @@ from acapilot.ui.app import Acapilot
 from acapilot.ui.modals import ThemeScreen
 
 
+def _is_ui(name: str) -> bool:
+    return name == "acapilot.ui" or name.startswith("acapilot.ui.")
+
+
 @pytest.fixture
 def restore(monkeypatch):
     for name in branding.THEME_KEYS.values():
         monkeypatch.setattr(branding, name, getattr(branding, name))
     monkeypatch.setattr(branding, "ACTIVE_PRESET", branding.ACTIVE_PRESET)
     monkeypatch.delenv("NO_COLOR", raising=False)
+    # The launcher test reloads the ui modules. Put the originals back, so later tests that imported classes
+    # from them (a screen class they check with isinstance) still see the same objects the app uses.
+    saved = {name: module for name, module in sys.modules.items() if _is_ui(name)}
     yield
     monkeypatch.undo()
+    for name in [n for n in sys.modules if _is_ui(n)]:
+        del sys.modules[name]
+    sys.modules.update(saved)
+    package = saved["acapilot.ui"]
+    for name, module in saved.items():
+        if name != "acapilot.ui":
+            setattr(package, name.rsplit(".", 1)[1], module)
     branding.apply_theme({}, "default")
 
 
