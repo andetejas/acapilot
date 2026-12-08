@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.38
+
 - **Hand-off: evidence bundle and postmortem draft.** Press `B` on an app (Apps list or app screen) to copy an
   evidence bundle: state now, the last revisions, what changed with the ranked suspects, recent changes from the
   activity log, last-hour metrics, findings and the recent system log. It is read-only, secrets are masked, and it lists
@@ -532,6 +534,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
