@@ -18,11 +18,12 @@ from .compare import MARK, shorten_pair
 
 class RevDiffScreen(K9sScreen):
     AUTO_FOCUS = "#diff"
-    HINTS = (("a", "Show all / differences"), ("s", "Swap"), ("[ ]", "Older / newer pair"), ("y", "Copy report"),
-             ("r", "Re-read"), ("esc", "Back"))
+    HINTS = (("t", "Rank suspects"), ("a", "Show all / differences"), ("s", "Swap"), ("[ ]", "Older / newer pair"),
+             ("y", "Copy report"), ("esc", "Back"))
     HELP_SECTION = "Revision diff"
     BINDINGS = [
         Binding("escape", "back", "Back"),
+        Binding("t", "toggle_ranked", "Rank suspects"),
         Binding("a", "toggle_all", "All / differences"),
         Binding("s", "swap", "Swap"),
         Binding("left_square_bracket", "older", "Older", show=False),
@@ -40,6 +41,7 @@ class RevDiffScreen(K9sScreen):
         self.rows: list[compare.DiffRow] = []
         self.flipped = False
         self.show_all = False
+        self.ranked = False
         self.error = ""
         self.loaded = False
 
@@ -99,8 +101,18 @@ class RevDiffScreen(K9sScreen):
         return [("App", f"{self.target.name} · {self.target.env}", f"bold {C_SCOPE}"),
                 ("Left", describe(left), ""), ("Right", describe(right), ""),
                 ("Changed", revdiff.headline(self.rows), f"bold {C_ALERT}" if changed else f"bold {C_OK}"),
+                ("Top suspect", self._top_suspect(), "dim"),
                 ("Pair", self.pair.reason, "dim"),
-                ("View", "all items" if self.show_all else "differences only", "")]
+                ("View", "ranked by suspicion" if self.ranked else
+                 "all items" if self.show_all else "differences only", "")]
+
+    def _top_suspect(self) -> str:
+        rows = revdiff.swap(self.rows) if self.flipped else self.rows
+        ranked = revdiff.rank(rows)
+        if not ranked:
+            return "-"
+        top = ranked[0]
+        return f"{top.row.item} ({top.level}): {top.reasons[0]}"
 
     # ---- loading
     @work(thread=True, exclusive=True, group="revdiff", exit_on_error=False)
@@ -142,6 +154,9 @@ class RevDiffScreen(K9sScreen):
             return
         rows = revdiff.swap(self.rows) if self.flipped else self.rows
         left, right = self._sides()
+        if self.ranked:
+            self._draw_ranked(table, rows, left, right)
+            return
         area, shown = "", 0
         for i, row in enumerate(rows):
             if not self.show_all and not row.differs:
@@ -167,7 +182,31 @@ class RevDiffScreen(K9sScreen):
                                                     "changes outside the template (traffic, restarts) do not show")
         self.refresh_chrome()
 
+    def _draw_ranked(self, table: DataTable, rows: list[compare.DiffRow], left: dict, right: dict) -> None:
+        ranked = revdiff.rank(rows)
+        level_style = {"high": f"bold {C_ALERT}", "medium": "bold", "low": "dim"}
+        for i, suspect in enumerate(ranked, 1):
+            row = suspect.row
+            lv, rv = shorten_pair(row.left, row.right)
+            table.add_row(Text(str(i), style="dim"), f"{row.item} ({compare.AREA_TITLES[row.area]})",
+                          Text(lv or "—", style="" if lv else "dim"), Text(rv or "—", style="" if rv else "dim"),
+                          Text(f"{suspect.level} {suspect.score}", style=level_style[suspect.level]), key=f"row-{i}")
+            table.add_row("", Text("  " + "; ".join(suspect.reasons), style="dim"), "", "", "")
+        if ranked:
+            table.move_cursor(row=0)
+        else:
+            table.add_row("", Text("No differences to rank. Press t to go back.", style=f"bold {C_OK}"), "", "", "")
+        self.set_frame("revision diff", self.target.name, len(ranked))
+        self.query_one("#frame").border_subtitle = "score is a guide to where to look first, not a verdict"
+        self.refresh_chrome()
+
     # ---- actions
+    def action_toggle_ranked(self) -> None:
+        self.ranked = not self.ranked
+        if self.pair:
+            self._draw_rows()
+        self.refresh_chrome()
+
     def action_toggle_all(self) -> None:
         self.show_all = not self.show_all
         if self.pair:

@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Suspect ranking in What changed?:** press `t` on the revision diff to rank the differences, most suspicious first,
+  with the reasons next to each one (new image, removed variable, address of another service, less memory, a changed
+  probe, scale to zero, an image with no fixed tag). The top suspect also shows on the info panel and the copied report
+  starts with "Where to look first". The score is a guide for where to look, not a verdict.
+
 ## 0.1.36
 
 - **Help (`?`) is complete again:** the app screen now lists `m` (metrics and who changed the app), `o` (open in the
