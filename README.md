@@ -308,7 +308,9 @@ On the app screen, `D` on a revision row compares that revision with the one cre
 It compares the template each revision was created from: image and tag, CPU and memory, min/max replicas and scale
 rules, environment variables (secret references by name, secret-like values masked and fingerprinted) and probes.
 `a` shows every item, `s` swaps the sides, `[` and `]` compare with an older or newer revision, and `y` copies a
-report for a ticket or chat. A change outside the template (traffic split, a restart, secret values, a Key Vault
+report for a ticket or chat. `t` ranks the differences by how likely each is to be the cause, with the reasons shown
+(for example: a new image, a variable that disappeared, an address of another service, less memory, a changed probe).
+The score is a guide for where to look first, not a verdict. A change outside the template (traffic split, a restart, secret values, a Key Vault
 change) does not show here; use the activity list on the metrics screen (`m`) for those.
 
 ### Metrics, changes, details and logs
