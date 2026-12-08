@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.39
+
 - **Change the theme from inside the app:** press `ctrl+t` (or type `:theme nord`) to pick a theme from a list that
   shows each theme's colours. The choice is saved to the config file (`theme_preset`) and the screen redraws with it;
   the Azure sign-in and your remembered filters and selection are kept. `--theme` on the command line still wins on
@@ -544,6 +546,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
