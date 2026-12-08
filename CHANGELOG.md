@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.36
+
 - **Help (`?`) is complete again:** the app screen now lists `m` (metrics and who changed the app), `o` (open in the
   Azure portal) and `u` (open the app URL), and the apps list lists `D` and `:diff`. A new test fails when a visible key
   is missing from its screen's help.
@@ -516,6 +518,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
