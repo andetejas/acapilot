@@ -171,6 +171,7 @@ class Acapilot(App):
         self.user_name = "loading…"
         self.sub_names: dict[str, str] = {}
         self.alert = False
+        self.theme_switch = ""     # set by switch_theme: the preset to redraw with (cli.py restarts the screen)
         self._auth_notice_shown = False
         self.update_info: updates.UpdateInfo | None = None
         # app id -> evidence.SessionBuffer; log history for this session, memory only, capped (oldest dropped)
@@ -521,6 +522,35 @@ class Acapilot(App):
         super().copy_to_clipboard(text)  # OSC 52: works in Windows Terminal and most modern terminals
         if not self.mock:
             native_copy(text)            # also the OS clipboard, for terminals without OSC 52
+
+    def choose_theme(self, name: str = "") -> None:
+        """Ask which theme (or take NAME from ':theme NAME'). Colours are applied when the screen is redrawn."""
+        from .. import branding
+        from .modals import ThemeScreen
+        name = name.strip().lower()
+        if name:
+            if name not in branding.PRESETS:
+                self.notify(f"No theme named {name!r}. Choose one of: {', '.join(branding.PRESETS)}",
+                            severity="warning")
+                return
+            self.switch_theme(name)
+            return
+        self.push_screen(ThemeScreen(branding.ACTIVE_PRESET),
+                         lambda chosen: self.switch_theme(chosen) if chosen else None)
+
+    def switch_theme(self, name: str) -> None:
+        """Remember the theme in the config file, then leave so the caller can redraw with it (cli.py loops)."""
+        from .. import branding
+        from .. import config as config_mod
+        if name == branding.ACTIVE_PRESET:
+            self.notify(f"Already using the {name} theme")
+            return
+        try:
+            config_mod.set_value("theme_preset", name, self.config.path or None)
+        except Exception as exc:
+            self.notify(f"The theme is used for now but could not be saved: {exc}", severity="warning")
+        self.theme_switch = name
+        self.exit()
 
     def copy_text(self, text: str, what: str = "text") -> None:
         self.copy_to_clipboard(text)

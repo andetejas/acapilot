@@ -382,11 +382,19 @@ ca_bundle = 'C:\certs\approved-ca.pem' # optional; system trust is the default
 glyphs = "auto"                      # auto | unicode | safe
 columns = ["status", "name", "replicas", "detail"]
 remember_view = true
-theme_preset = "default"             # default | high-contrast | mono
+theme_preset = "default"             # default | high-contrast | mono | nord | dracula | gruvbox | solarized
 ```
 
 Other settings include `logs`, `exec`, `shell`, `show_secrets`, `theme` and `pipelines`. `NO_COLOR` selects the
-monochrome theme. `--fresh` starts without restoring the remembered filters, sort or selection.
+monochrome theme.
+
+Press `ctrl+t` (or type `:theme nord`) to change the theme without leaving the app. The choice is saved as
+`theme_preset` and the screen redraws with it; your sign-in, filters and selection are kept.
+
+Themes (`--theme NAME` or `theme_preset`): `default`, `high-contrast`, `mono`, and the dark presets `nord`,
+`dracula`, `gruvbox` and `solarized`. Individual colours can still be overridden in `[theme]`. The font is your
+terminal's: choose it in the terminal's own settings (a monospaced font with box-drawing characters, such as Cascadia
+Mono or JetBrains Mono, looks best). `glyphs = "safe"` switches the borders and charts to characters every font has. `--fresh` starts without restoring the remembered filters, sort or selection.
 
 **Terminal characters.** Consolas and Lucida Console may not draw thin box/chart characters. `glyphs = "safe"` uses
 characters those fonts support; `auto` selects safe glyphs on Windows and Unicode elsewhere. Windows Terminal with
@@ -464,7 +472,7 @@ acapilot [options]
       --parallel N           Concurrent Azure calls (maximum 32)
       --logs auto|rest|la|az Choose log source
       --glyphs auto|unicode|safe
-      --theme default|high-contrast|mono
+      --theme default|high-contrast|mono|nord|dracula|gruvbox|solarized
       --fresh                Do not restore the remembered list view
       --exec auto|window|inline
       --shell COMMAND        Shell for container exec

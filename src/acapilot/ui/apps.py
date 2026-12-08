@@ -58,6 +58,7 @@ class AppsScreen(OperationFlows, K9sScreen):
         Binding("c", "compare", "Compare envs"),
         Binding("D", "revdiff", "What changed?", show=False),
         Binding("B", "bundle", "Evidence bundle", show=False),
+        Binding("ctrl+t", "theme", "Theme", show=False),
         Binding("m", "metrics", "Metrics & changes"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
@@ -1151,6 +1152,8 @@ class AppsScreen(OperationFlows, K9sScreen):
         elif verb == "audit":
             from .audit import AuditScreen
             self.app.push_screen(AuditScreen())
+        elif verb == "theme":
+            self.app.choose_theme(arg)
         elif verb == "all":
             self.env_choice = ""
             self.status_filter = self.type_filter = self.region_filter = ""
@@ -1298,6 +1301,9 @@ class AppsScreen(OperationFlows, K9sScreen):
         if app := self._selected():
             from .revdiff import RevDiffScreen
             self.app.push_screen(RevDiffScreen(app))
+
+    def action_theme(self) -> None:
+        self.app.choose_theme("")
 
     def action_bundle(self) -> None:
         if app := self._selected():
