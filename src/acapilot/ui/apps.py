@@ -57,6 +57,7 @@ class AppsScreen(OperationFlows, K9sScreen):
         Binding("w", "why", "Why failing?"),
         Binding("c", "compare", "Compare envs"),
         Binding("D", "revdiff", "What changed?", show=False),
+        Binding("B", "bundle", "Evidence bundle", show=False),
         Binding("m", "metrics", "Metrics & changes"),
         Binding("x", "shell", "Shell (new tab)"),
         Binding("X", "shell_here", "Shell here", show=False),
@@ -1297,6 +1298,11 @@ class AppsScreen(OperationFlows, K9sScreen):
         if app := self._selected():
             from .revdiff import RevDiffScreen
             self.app.push_screen(RevDiffScreen(app))
+
+    def action_bundle(self) -> None:
+        if app := self._selected():
+            from .handoff import copy_bundle
+            copy_bundle(self.app, app)
 
     def action_compare(self) -> None:
         if app := self._selected():

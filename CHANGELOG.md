@@ -6,6 +6,13 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Hand-off: evidence bundle and postmortem draft.** Press `B` on an app (Apps list or app screen) to copy an
+  evidence bundle: state now, the last revisions, what changed with the ranked suspects, recent changes from the
+  activity log, last-hour metrics, findings and the recent system log. It is read-only, secrets are masked, and it lists
+  anything it could not read. `acapilot report APP` writes a postmortem draft from the same facts, with TODO blanks for
+  what only a person can write (summary, impact, cause, follow-ups); `--evidence` writes the bundle instead, `-e ENV`
+  picks one app when several share a name, and `--out FILE` saves it (it never overwrites a file).
+
 ## 0.1.37
 
 - **Suspect ranking in What changed?:** press `t` on the revision diff to rank the differences, most suspicious first,

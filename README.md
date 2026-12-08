@@ -313,6 +313,22 @@ report for a ticket or chat. `t` ranks the differences by how likely each is to 
 The score is a guide for where to look first, not a verdict. A change outside the template (traffic split, a restart, secret values, a Key Vault
 change) does not show here; use the activity list on the metrics screen (`m`) for those.
 
+### Hand-off: evidence bundle and postmortem draft
+
+Press `B` on an app to copy an evidence bundle for a ticket or a colleague: the state now, the last revisions, what
+changed (with the ranked suspects), recent changes from the activity log, last-hour metrics, the findings of the
+diagnosis and the recent system log. It only reads. Secret values are masked, and anything that could not be read (for
+example no access to the activity log) is listed at the end instead of being skipped silently.
+
+```
+acapilot report billing-api                 # postmortem draft, printed
+acapilot report billing-api -e prod --evidence --out billing-evidence.md
+```
+
+The postmortem draft fills in the timeline, the candidate causes and the evidence, and leaves `TODO` for what only a
+person can write. Candidate causes are marked as not confirmed. `-e` picks the environment when several apps share a
+name, and `--out` never overwrites an existing file.
+
 ### Metrics, changes, details and logs
 
 The Apps preview shows last-hour CPU, memory, requests and latency after the cursor rests on an app. Press `m` for
@@ -468,6 +484,7 @@ acapilot [options]
 acapilot doctor
 acapilot fix-certs [--check]
 acapilot export-ca [--output PATH]
+acapilot report APP [-e ENV] [--evidence] [--out FILE]
 ```
 
 ### Environment variables

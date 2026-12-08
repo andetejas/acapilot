@@ -12,8 +12,8 @@ from . import config as config_mod
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="acapilot", description=f"{branding.APP_NAME} — {branding.TAGLINE}",
-                                epilog=("Commands: acapilot doctor · acapilot audit · acapilot fix-certs · "
-                                        "acapilot export-ca"))
+                                epilog=("Commands: acapilot doctor · acapilot report · acapilot audit · "
+                                        "acapilot fix-certs · acapilot export-ca"))
     p.add_argument("-e", "--env", help="start filtered to environments containing this text")
     p.add_argument("-s", "--subscription", action="append", default=[],
                    help="subscription id or name to include (repeatable, default: all)")
@@ -103,6 +103,8 @@ def main(argv: list[str] | None = None) -> None:
         argv = ["--doctor", *argv[1:]]
     if argv[:1] == ["audit"]:
         sys.exit(_audit(argv[1:]))
+    if argv[:1] == ["report"]:
+        sys.exit(_report(argv[1:]))
     if argv[:1] == ["fix-certs"]:
         sys.exit(_fix_certs(argv[1:]))
     if argv[:1] == ["export-ca"]:
@@ -154,6 +156,65 @@ def _fix_certs(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     from .ca_bundle import fix_certs
     return fix_certs(check_only=args.check, output=args.output, config_path=args.config)
+
+
+def _report(argv: list[str]) -> int:
+    """acapilot report APP: a postmortem draft (or --evidence for the evidence bundle) from a read-only snapshot."""
+    p = argparse.ArgumentParser(prog="acapilot report",
+                                description="Write a postmortem draft for one app from a read-only snapshot.")
+    p.add_argument("app", help="container app name")
+    p.add_argument("--evidence", action="store_true", help="write the evidence bundle instead of the postmortem draft")
+    p.add_argument("--out", metavar="FILE", help="write to FILE instead of the screen (never overwrites)")
+    p.add_argument("-s", "--subscription", action="append", default=[], help="subscription id or name (repeatable)")
+    p.add_argument("-e", "--env", default="", help="environment name (or part of it) when several apps share the name")
+    p.add_argument("--config", help="config file")
+    p.add_argument("--ca-bundle", help="PEM CA bundle for enterprise/private TLS certificates")
+    p.add_argument("--mock", action="store_true", help="use fake data, no Azure needed")
+    args = p.parse_args(argv)
+    cfg = config_mod.load(args.config)
+    from . import handoff
+    from .constants import APPS_QUERY
+    from .models import AppInfo
+    if args.mock:
+        from .mock import MockAzure
+        az = MockAzure()
+    else:
+        from .azure import AzureClient
+        az = AzureClient(args.ca_bundle or cfg.ca_bundle or None, 2)
+    try:
+        subs = az.subscriptions()
+        wanted = [x.lower() for x in args.subscription]
+        ids = [s["subscriptionId"] for s in subs
+               if not wanted or s["subscriptionId"].lower() in wanted or s.get("displayName", "").lower() in wanted]
+        name = args.app.replace("'", "")
+        rows = az.graph(f"{APPS_QUERY}| where name =~ '{name}'", ids)
+    except Exception as exc:
+        print(f"Could not list apps: {exc}", file=sys.stderr)
+        return 1
+    rows = [r for r in rows if str(r.get("name", "")).lower() == args.app.lower()
+            and args.env.lower() in str(r.get("env", "")).lower()]
+    if not rows:
+        print(f"No app named {args.app!r} found.", file=sys.stderr)
+        return 1
+    if len(rows) > 1:
+        found = ", ".join(sorted(str(r.get("env") or "-") for r in rows))
+        print(f"{len(rows)} apps are named {args.app!r} (environments: {found}); use -e or -s to pick one.",
+              file=sys.stderr)
+        return 1
+    names = getattr(cfg, "pipelines", None)
+    snap = handoff.collect(az, AppInfo.from_graph(rows[0]), names if isinstance(names, dict) else {})
+    text = handoff.bundle_text(snap) if args.evidence else handoff.postmortem_text(snap)
+    if not args.out:
+        print(text, end="")
+        return 0
+    try:
+        with open(args.out, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError:
+        print(f"{args.out} already exists; choose another name.", file=sys.stderr)
+        return 1
+    print(f"Wrote {args.out}")
+    return 0
 
 
 def _audit(argv: list[str]) -> int:
