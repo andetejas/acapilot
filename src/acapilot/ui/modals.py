@@ -21,6 +21,7 @@ class HelpScreen(ModalScreen):
     SECTIONS = (
         ("Apps list", (("enter", "open app"), ("w", "why is it failing? (diagnosis)"),
                        ("c", "compare with the same app in another environment"),
+                       ("D", "what changed? newest revision against the last healthy one"),
                        ("m", "metrics (1h/6h/24h) and who changed the app"), ("d", "describe"),
                        ("l", "logs"),
                        ("x", "shell in a new terminal tab"), ("X", "shell in this terminal"),
@@ -31,7 +32,7 @@ class HelpScreen(ModalScreen):
                        ("s / S", "cycle sort field / reverse sort order"),
                        ("f", "filters: status, environment type, region"), ("F", "clear search and filters"),
                        ("v", "show / hide the preview panel"),
-                       (":", "command line (tab completes): logs|why|metrics|describe|compare|start|stop <app>, "
+                       (":", "command line (tab completes): logs|why|metrics|describe|compare|diff|start|stop <app>, "
                               "env <x>, sub <x>, problems, unpinned, all, help, quit"),
                        ("1-9 / 0", "jump to environment / all"), ("e", "cycle environment"),
                        ("g", "switch subscription"), ("L", "Azure login"),
@@ -49,8 +50,9 @@ class HelpScreen(ModalScreen):
                               "against the last healthy)"),
                         ("x / X", "shell: new tab / here"), ("R", "restart revision"),
                         ("T", "stop the whole app (stopped apps: start it)"),
-                        ("a", "show inactive revisions too"), ("n", "recent notifications"), ("r", "refresh"),
-                        ("esc", "back"))),
+                        ("m", "metrics (1h/6h/24h) and who changed the app"),
+                        ("a", "show inactive revisions too"), ("o", "open in Azure portal"), ("u", "open app URL"),
+                        ("n", "recent notifications"), ("r", "refresh"), ("esc", "back"))),
         ("Why failing?", (("l", "logs of the container behind the top finding"),
                           ("A", "ask the configured AI provider to explain sanitized evidence (optional)"),
                           ("y", "copy the report for a ticket or chat"), ("r", "check again"), ("esc", "back"))),
