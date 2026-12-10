@@ -6,6 +6,14 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Fix: the screen froze for a few seconds and the arrow keys stuck (Windows).** The stall reports showed the cause.
+  Textual sleeps for each timer in the shared thread pool (12 threads on an 8-core laptop), and acapilot's Azure
+  reads used the same pool. With around 100 apps, reads waiting for Azure filled the pool, so the timers that redraw
+  the screen and handle key repeat could not run. Timers and reads now have separate pools, so waiting reads can no
+  longer freeze the screen.
+- **Less piling up:** an older status pass stops reading as soon as a newer one starts (for example after switching
+  environment), and only one metrics read and one deployer read wait for Azure at a time.
+
 ## 0.1.40
 
 - **Hang report:** when the screen stops responding for more than 3 seconds, acapilot writes `stall-<time>.log` in

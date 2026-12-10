@@ -19,6 +19,7 @@ from ..azure import AuthExpiredError, AzureError, CliMissingError, graph_resilie
 from ..branding import C_ALERT, C_KEY, C_LABEL, C_OK, C_PANEL, C_SCOPE, C_WARN
 from ..constants import APPS_QUERY, APPS_QUERY_BASIC, OK_STATES, PENDING, SEVERITY, STYLE, SYMBOL, status_label
 from ..diagnose import CRITICAL, WARNING, analyze
+from ..executors import InFlight
 from ..imagepin import LABELS as PIN_LABELS
 from ..imagepin import pin_issue
 from ..models import AppInfo
@@ -121,6 +122,9 @@ class AppsScreen(OperationFlows, K9sScreen):
         self._rendered_cells: dict[str, dict] = {}
         self._insights: dict[str, tuple[float, dict]] = {}   # app id -> (when read, metrics), preview only
         self._deployer_tried: set[str] = set()
+        self._insights_flight = InFlight()      # one metrics read at a time: a waiting read holds a thread
+        self._deployer_flight = InFlight()
+        self._status_run = 0                    # which status pass is current; an older pass stops reading
         self.failed_subs: dict[str, str] = {}   # subscription id -> why it could not be listed this time
         self._busy_since = 0.0                  # when the running refresh started (0 when idle), for the watchdog
         self._generation = 0                    # bumped by the watchdog so a stuck refresh cannot apply old results
@@ -225,6 +229,8 @@ class AppsScreen(OperationFlows, K9sScreen):
     def fetch_statuses(self, refresh_all: bool = False, generation: int | None = None) -> None:
         az, call = self.app.az, self.app.call_from_thread
         generation = self._generation if generation is None else generation
+        self._status_run += 1
+        run = self._status_run
         must, optional = self._plan_status_reads(refresh_all)
         throttled = getattr(az, "throttled_recently", lambda *a: False)
         if optional and (throttled(60) or self.app.auth_expired):
@@ -238,6 +244,8 @@ class AppsScreen(OperationFlows, K9sScreen):
         optional_ids = {a.id for a in optional}
 
         def fetch(app: AppInfo) -> None:
+            if run != self._status_run:
+                return   # a newer pass started (new environment, refresh): do not keep reading for this one
             if app.id in optional_ids and throttled(15):
                 self._updates.append(app)   # skipped this round; counts as done for the progress bar
                 return
@@ -260,8 +268,8 @@ class AppsScreen(OperationFlows, K9sScreen):
         started = time.time()
         with ThreadPoolExecutor(max_workers=self.app.parallel) as pool:
             list(pool.map(fetch, targets))
-        if generation != self._generation:
-            return  # the watchdog gave up on this refresh and started a new one
+        if generation != self._generation or run != self._status_run:
+            return  # the watchdog gave up on this refresh, or a newer pass took over
         self._save_inventory_cache()
         call(self._loaded, time.time() - started)
 
@@ -758,17 +766,23 @@ class AppsScreen(OperationFlows, K9sScreen):
         cached = self._insights.get(app.id)
         if cached and time.monotonic() - cached[0] < self.INSIGHTS_MAX_AGE:
             return
+        if not self._insights_flight.start():
+            self._schedule_insights()   # a read is still waiting for Azure: try again when it has finished
+            return
         self.fetch_insights(app)
 
     @work(thread=True, exclusive=True, group="insights", exit_on_error=False)
     def fetch_insights(self, app: AppInfo) -> None:
         throttled = getattr(self.app.az, "throttled_recently", lambda *a: False)
         if throttled(60):
+            self._insights_flight.done()
             return  # metrics are a nice-to-have: never add load while Azure is throttling
         try:
             series = insights.parse_metrics(self.app.az.metrics(app.id, "1h"))
         except Exception:
             series = {}
+        finally:
+            self._insights_flight.done()
         self.app.call_from_thread(self._insights_ready, app.id, series)
 
     def _insights_ready(self, app_id: str, series: dict) -> None:
@@ -784,7 +798,7 @@ class AppsScreen(OperationFlows, K9sScreen):
         if throttled(120):
             return
         app = next((a for a in self._visible() if not a.deployed_by and a.id not in self._deployer_tried), None)
-        if app is not None:
+        if app is not None and self._deployer_flight.start():
             self._deployer_tried.add(app.id)
             self.fetch_deployer(app)
 
@@ -799,6 +813,8 @@ class AppsScreen(OperationFlows, K9sScreen):
             who = insights.last_deployer(insights.parse_activity(self.app.az.activity(app.id), self._pipelines()))
         except Exception:
             return  # no access to the activity log, or Azure busy: BY stays "-"
+        finally:
+            self._deployer_flight.done()
         if who:
             self.app.call_from_thread(self._deployer_found, app.id, who)
 
