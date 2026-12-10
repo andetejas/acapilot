@@ -6,6 +6,8 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+## 0.1.41
+
 - **Fix: the screen froze for a few seconds and the arrow keys stuck (Windows).** The stall reports showed the cause.
   Textual sleeps for each timer in the shared thread pool (12 threads on an 8-core laptop), and acapilot's Azure
   reads used the same pool. With around 100 apps, reads waiting for Azure filled the pool, so the timers that redraw
@@ -567,6 +569,7 @@ These private builds are kept here for history. They are not offered as upgrades
 ### 0.5.0
 - First TUI: app list with status, revisions and replicas, live logs with fallback,
   log colouring, exec, restart, mock mode
+
 
 
 
