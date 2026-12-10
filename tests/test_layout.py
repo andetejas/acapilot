@@ -188,3 +188,19 @@ def test_deployed_by_badges_are_three_or_four_readable_letters():
     assert badges["alex.king@example.com"] == "AleK" and badges["z.alex.long@example.com"] == "AlLo"
     assert badges["pipeline (service principal 4b427351)"] == "CI" and badges[""] == "-"
     assert all(len(b) <= 4 for b in badges.values())
+
+
+def test_tag_and_app_grow_into_free_room_but_never_past_note_minimum():
+    from acapilot.ui.columns import grown_widths
+    base = {"status": 13, "env": 24, "name": 30, "replicas": 8, "image": 24, "deployed": 22, "deployer": 5,
+            "detail": 0}
+    wanted = ("status", "env", "name", "replicas", "image", "deployed", "deployer", "detail")
+    wide = grown_widths(220, wanted, base, {"name": 40, "image": 50})
+    assert wide["image"] == 50 and wide["name"] == 40
+    tight = grown_widths(170, wanted, base, {"name": 40, "image": 50})
+    assert tight["image"] == 36 and tight["name"] == 30                  # 12 spare cells: TAG first, APP gets none
+    used = sum(tight[k] + 2 for k in wanted if k != "detail")
+    assert 170 - 6 - used >= 12                                          # NOTE keeps its minimum
+    assert grown_widths(140, wanted, base, {"name": 40, "image": 50}) == base   # no room: unchanged
+    assert grown_widths(300, wanted, base, {"name": 99, "image": 99})["image"] == 56   # capped
+    assert image_tag("acr.io/team/MS-Billing:1.0.1", "ms-billing") == "1.0.1"

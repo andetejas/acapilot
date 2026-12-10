@@ -72,7 +72,7 @@ def image_tag(image: str | None, app_name: str = "") -> str:
     """acr.io/team/billing-api:1.0.3 -> 1.0.3 when the repository is named like the app, else repo:tag."""
     short = short_image(image)
     repo, sep, tag = short.rpartition(":")
-    if sep and app_name and repo == app_name:
+    if sep and app_name and repo.lower() == app_name.lower():
         return tag
     return short
 

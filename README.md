@@ -411,6 +411,12 @@ Use `acapilot export-ca` to export without configuring, or supply an approved PE
 activity-log entries for apps on screen; pipelines show `CI` and managed identities `MI`. Use `[pipelines]` to map a
 service-principal GUID (or its first eight characters) to a readable pipeline name.
 
+**The NOTE column.** It is empty when everything is normal. It shows a message only when something needs your
+attention for that app: progress of a restart, start or stop you began (for example "restarting... 1/2 ready"),
+"cached status; refreshing" or "last known status; Azure was busy" when the row shows older data, or the first part
+of the error when an app could not be read. On a wide terminal the TAG and APP columns widen to show their whole
+value, and NOTE keeps the space that is left.
+
 ### AI explanation (optional)
 
 Off by default. When enabled, `A` on the diagnosis screen (`w`) asks an AI model to explain the same evidence the

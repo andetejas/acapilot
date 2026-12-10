@@ -6,6 +6,11 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Apps list uses the width of your terminal:** the TAG and APP columns now widen to show their whole value (the
+  version at the end of a tag was being cut off) whenever there is room, and NOTE keeps what is left. A tag is also
+  shortened to just the version when the image repository matches the app name in any letter case. The README now
+  explains what the NOTE column shows.
+
 ## 0.1.39
 
 - **Change the theme from inside the app:** press `ctrl+t` (or type `:theme nord`) to pick a theme from a list that
