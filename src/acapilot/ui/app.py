@@ -245,6 +245,7 @@ class Acapilot(App):
             }))
         self.theme = "k9s"
         self.push_screen(AppsScreen(self.initial_env))
+        self._start_watchdog()
         if self.config.note:
             self.notify(f"{self.config.note}\nRun 'acapilot doctor' for details.", title="Settings",
                         severity="warning", timeout=15)
@@ -522,6 +523,39 @@ class Acapilot(App):
         super().copy_to_clipboard(text)  # OSC 52: works in Windows Terminal and most modern terminals
         if not self.mock:
             native_copy(text)            # also the OS clipboard, for terminals without OSC 52
+
+    def _start_watchdog(self) -> None:
+        """Write a stall report when the screen stops answering (see stall.py). Facts only, no app names or logs."""
+        from .. import stall
+        if not stall.enabled():
+            return
+        self.watchdog = stall.Watchdog(context=self._stall_facts, on_report=self._stall_over)
+        self.watchdog.start()
+        self.set_interval(0.25, self.watchdog.beat)
+
+    def _stall_facts(self) -> dict:
+        screen = self.screen_stack[-1] if self.screen_stack else None
+        facts = {"screen": type(screen).__name__ if screen else "?",
+                 "screens open": len(self.screen_stack),
+                 "azure calls so far": getattr(self.az, "calls", "?"),
+                 "throttled (429) so far": getattr(self.az, "throttled", "?"),
+                 "background workers": sum(1 for w in self.workers if not w.is_finished)}
+        all_apps = getattr(screen, "all_apps", None)
+        if all_apps is not None:
+            facts["apps loaded"] = len(all_apps)
+        return facts
+
+    def _stall_over(self, path, seconds: float) -> None:
+        try:
+            self.call_from_thread(self.notify, f"The screen was stuck for about {seconds:.0f} s. Details were saved "
+                                  f"for support: {path}", severity="warning", timeout=15)
+        except Exception:
+            pass   # the app is closing
+
+    def on_unmount(self) -> None:
+        watchdog = getattr(self, "watchdog", None)
+        if watchdog is not None:
+            watchdog.stop()
 
     def choose_theme(self, name: str = "") -> None:
         """Ask which theme (or take NAME from ':theme NAME'). Colours are applied when the screen is redrawn."""

@@ -411,6 +411,12 @@ Use `acapilot export-ca` to export without configuring, or supply an approved PE
 activity-log entries for apps on screen; pipelines show `CI` and managed identities `MI`. Use `[pipelines]` to map a
 service-principal GUID (or its first eight characters) to a readable pipeline name.
 
+**The NOTE column.** It is empty when everything is normal. It shows a message only when something needs your
+attention for that app: progress of a restart, start or stop you began (for example "restarting... 1/2 ready"),
+"cached status; refreshing" or "last known status; Azure was busy" when the row shows older data, or the first part
+of the error when an app could not be read. On a wide terminal the TAG and APP columns widen to show their whole
+value, and NOTE keeps the space that is left.
+
 ### AI explanation (optional)
 
 Off by default. When enabled, `A` on the diagnosis screen (`w`) asks an AI model to explain the same evidence the
@@ -507,6 +513,8 @@ acapilot report APP [-e ENV] [--evidence] [--out FILE]
 | `ACAPILOT_VIEW_STATE` | File that remembers sort, filter and view choices. |
 | `ACAPILOT_MOCK_NULLS` | With `--mock`, answer the way real Azure does (`null` for empty lists). |
 | `ACAPILOT_MOCK_SLOW` | With `--mock`, slow every simulated call down by this factor. |
+| `ACAPILOT_NO_WATCHDOG` | Set to `1` to turn off the hang report (see Troubleshooting). |
+| `ACAPILOT_STALL_SECONDS` | How long the screen must be stuck before a hang report is written (default 3). |
 | `ACAPILOT_STATIC` | Fixed clock and no animation; used by the snapshot tests. |
 
 ## How it works
@@ -563,6 +571,12 @@ An internal feed can be configured with repository secrets `INTERNAL_FEED_URL` a
 acapilot is not published to the public Chocolatey Community Repository or nuget.org.
 
 ## Troubleshooting
+
+**The screen hangs or stops responding.** If the screen is stuck for more than 3 seconds, acapilot writes a
+`stall-<time>.log` file next to the crash logs (`~/.acapilot/crash`, ten are kept) and tells you where it is once the
+screen recovers. It records where acapilot itself was stuck (stack frames only), the last Azure calls with names and
+ids removed, and a few counts. It never records log lines or data from your container apps. Attach the file to an
+issue. `ACAPILOT_NO_WATCHDOG=1` turns it off.
 
 | Symptom | What to try |
 |---|---|

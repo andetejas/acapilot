@@ -24,7 +24,7 @@ from ..imagepin import pin_issue
 from ..models import AppInfo
 from ..util import _p, clip, deployed_text, deployment_badges, image_tag, now_ist, rev_suffix, short_image
 from .chrome import CommandSuggester, K9sScreen
-from .columns import visible_columns
+from .columns import grown_widths, visible_columns
 from .commands import APP_VERBS, POWER_VERBS, match_apps, parse
 from .compare import start_compare
 from .describe import DescribeScreen
@@ -88,7 +88,7 @@ class AppsScreen(OperationFlows, K9sScreen):
     _loaded_at = 0.0         # time.monotonic() of the last finished refresh, for "updated 12s ago"
     _spin = 0                # spinner frame, advanced by the footer's 1 s tick
     _resize_timer = None     # debounce for the width-dependent columns
-    _detail_width: int | None = None
+    _detail_width: tuple | None = None   # (NOTE width, grown column widths): what the columns were built for
 
     def __init__(self, env_filter: str = "") -> None:
         super().__init__()
@@ -506,29 +506,40 @@ class AppsScreen(OperationFlows, K9sScreen):
     def _screen_width(self) -> int:
         return self.size.width or self.app.size.width or 160
 
-    def _detail_room(self, wanted: tuple[str, ...]) -> int | None:
+    def _column_widths(self, wanted: tuple[str, ...]) -> dict[str, int]:
+        """TAG and APP are widened to their longest value when the terminal has room (see columns.grown_widths)."""
+        base = {key: width or 0 for _, key, width in COLUMNS}
+        content = {"name": 0, "image": 0}
+        for app in self._visible():
+            content["name"] = max(content["name"], len(app.name))
+            content["image"] = max(content["image"], len(str(self._cells(app)["image"])))
+        return grown_widths(self._screen_width(), wanted, base, content)
+
+    def _detail_room(self, wanted: tuple[str, ...], widths: dict[str, int]) -> int | None:
         """Width for NOTE: whatever the other visible columns leave free (None: size to the content)."""
-        width = self._screen_width()
-        fixed = sum((w or 0) + 2 for _, key, w in COLUMNS if key in wanted and key != "detail")
-        room = width - fixed - 2 - 2 - 2   # cell padding of NOTE, frame border, scroll bar
+        fixed = sum(widths[key] + 2 for _, key, _w in COLUMNS if key in wanted and key != "detail")
+        room = self._screen_width() - fixed - 2 - 2 - 2   # cell padding of NOTE, frame border, scroll bar
         return max(12, room) if "detail" in wanted and room > 0 else None
 
     def _ensure_columns(self) -> bool:
         """Columns by terminal width (see columns.visible_columns); ENVIRONMENT is hidden while one environment is
-        selected. NOTE takes the freed space. True when the columns changed."""
+        selected. TAG and APP use free room to show their whole value; NOTE takes what is left. True when the columns
+        changed."""
         override = getattr(getattr(self.app, "config", None), "columns", None)
         wanted = visible_columns(self._screen_width(), bool(self.env_choice), override or None)
-        detail = self._detail_room(wanted)
-        if wanted == self._columns and detail == self._detail_width:
+        widths = self._column_widths(wanted)
+        detail = self._detail_room(wanted, widths)
+        state = (detail, widths["name"], widths["image"])
+        if wanted == self._columns and state == self._detail_width:
             return False
         if self.sort_column and self.sort_column not in wanted:
             self.sort_column = None
         table = self.query_one("#apps", DataTable)
         table.clear(columns=True)
-        for label, key, width in COLUMNS:
+        for label, key, _width in COLUMNS:
             if key in wanted:
-                table.add_column(label, key=key, width=detail if key == "detail" else width)
-        self._columns, self._detail_width = wanted, detail
+                table.add_column(label, key=key, width=detail if key == "detail" else widths[key])
+        self._columns, self._detail_width = wanted, state
         return True
 
     def on_resize(self) -> None:
