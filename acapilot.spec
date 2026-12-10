@@ -51,6 +51,7 @@ a = Analysis(
         "acapilot.diagnose",
         "acapilot.compare",
         "acapilot.handoff",
+        "acapilot.executors",
         "acapilot.revdiff",
         "acapilot.stall",
         "acapilot.crash",

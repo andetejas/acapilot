@@ -174,8 +174,10 @@ def test_apps_without_a_deployed_by_tag_get_it_from_the_activity_log():
         async with app.run_test(size=(180, 44)) as pilot:
             assert await wait_until(pilot, lambda: apps_ready(app)), "apps never loaded"
             screen = app.screen
-            for _ in range(3):
+            for count in (1, 2, 3):       # one activity-log read at a time: wait for each before the next
                 screen._fill_deployers()
+                assert await wait_until(pilot, lambda n=count: len(screen._deployer_tried) == n and not
+                                        screen._deployer_flight.since), "an activity-log read never finished"
             assert len(screen._deployer_tried) == 3
             assert await wait_until(pilot, lambda: all(screen.by_id[i].deployed_by for i in screen._deployer_tried)), \
                 "activity-log reads never finished"

@@ -233,6 +233,11 @@ class Acapilot(App):
         return glyphs.safe_driver(base) if glyphs.safe() else base
 
     def on_mount(self) -> None:
+        import asyncio
+
+        from ..executors import SplitExecutor
+        # Textual's timers and our Azure reads must not share one small thread pool (see executors.py)
+        asyncio.get_running_loop().set_default_executor(SplitExecutor())
         self.register_theme(Theme(
             name="k9s", dark=True, primary=C_BORDER, secondary=C_SCOPE, accent=C_LABEL,
             success=C_OK, warning=C_LABEL, error=C_ALERT,
