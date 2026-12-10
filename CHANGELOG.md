@@ -6,6 +6,12 @@ Write your notes under **Unreleased**; the release workflow moves them under the
 
 ## Unreleased
 
+- **Hang report:** when the screen stops responding for more than 3 seconds, acapilot writes `stall-<time>.log` in
+  `~/.acapilot/crash` with where acapilot was stuck (stack frames only), the last Azure calls (names and ids
+  removed) and a few counts, samples again after 10 seconds if the hang continues, and tells you the file name when
+  the screen recovers. It never records logs or data from your container apps. `ACAPILOT_NO_WATCHDOG=1` turns it off
+  and `ACAPILOT_STALL_SECONDS` changes the 3 seconds.
+
 - **Apps list uses the width of your terminal:** the TAG and APP columns now widen to show their whole value (the
   version at the end of a tag was being cut off) whenever there is room, and NOTE keeps what is left. A tag is also
   shortened to just the version when the image repository matches the app name in any letter case. The README now

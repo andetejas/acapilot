@@ -37,6 +37,8 @@ def is_enabled() -> bool:
 
 
 def log_call(method: str, url: str, status: int | str, seconds: float, request_id: str = "") -> None:
+    from . import stall
+    stall.note_call(method, url, status, seconds)   # always kept in memory for a stall report (names scrubbed)
     if _enabled:
         logger.debug("%s %s -> %s in %.2fs%s", method, url.split("?")[0], status, seconds,
                      f" request-id={request_id}" if request_id else "")

@@ -15,6 +15,7 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("ACAPILOT_CRASH_DIR", str(home / ".acapilot" / "crash"))
+    monkeypatch.setenv("ACAPILOT_NO_WATCHDOG", "1")   # tests that exercise the watchdog turn it on themselves
     for name in ("ACAPILOT_CONFIG", "ACAPILOT_CA_BUNDLE", "REQUESTS_CA_BUNDLE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(viewstate, "DEFAULT_PATH", home / ".acapilot" / "view-state.json")
