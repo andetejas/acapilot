@@ -369,9 +369,9 @@ idna==3.22 \
     --hash=sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed \
     --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
     # via requests
-linkify-it-py==2.2.2 \
-    --hash=sha256:224df954e0a9409b6ec36ce0968edb9c1c882e1ba76ba0523b29065d5bedc3cd \
-    --hash=sha256:974aaec3a48b5045aa8f3416aeb0b8f54a39582216a8ec761e0bd2f67b090286
+linkify-it-py==2.2.3 \
+    --hash=sha256:6f559c39c0a40dcb935f3b1e98c7ee6c82d9f1fe6da4d17bdc7be6276b1a647f \
+    --hash=sha256:a0b0f5a80780d0898e414976c3f1aebba64247f2cdcefaa3f9565a8e1af7a767
     # via markdown-it-py
 macholib==1.16.4 ; sys_platform == 'darwin' \
     --hash=sha256:da1a3fa8266e30f0ce7e97c6a54eefaae8edd1e5f86f3eb8b95457cae90265ea \
